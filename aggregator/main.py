@@ -197,7 +197,12 @@ class Aggregator:
         incubating = sum(1 for s in states if s == "INCUBATING")
         median_tick = self.median_tick()
         # end conditions only make sense once the game has actually started
-        total_loss = self.started and alive > 0 and non_dead_non_overt == 0
+        # Lost once nobody healthy (or cured) is left alive -- covert carriers
+        # included, since with no one left to infect they'd sit hidden for a
+        # long time. Unless the cure is ready: then the player can still win.
+        uninfected = sum(1 for s in states if s in ("HEALTHY", "CURED"))
+        total_loss = self.started and alive > 0 and (
+            non_dead_non_overt == 0 or (uninfected == 0 and self.cure_progress() < 1.0))
         # won only when no infection is left anywhere, hidden ones included
         stable = self.started and overt == 0 and incubating == 0
         # spec's tick budget: ends stalemates (e.g. a healthy node cut off

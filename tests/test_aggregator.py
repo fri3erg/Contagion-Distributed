@@ -111,3 +111,28 @@ def test_shooting_a_node_does_not_raise_its_suspicion():
         {"type": "alert_raised", "node": "node-02", "about": "node-01", "reason": "unresponsive", "epoch": agg.epoch},
     ])
     assert agg.alerts_about == {"node-01": 1}  # only the one from before the shot
+
+
+def _everyone(agg, states):
+    for nid, s in zip(("node-00", "node-01", "node-02"), states):
+        agg.node_states[nid] = {"state": s, "ts": 0}
+    agg.started = True
+
+
+def test_lost_when_nobody_healthy_is_left_even_if_some_are_still_covert():
+    agg = make_agg()
+    _everyone(agg, ["INCUBATING", "OVERT", "DEAD"])
+    assert agg.game_status()["loss"] is True
+
+
+def test_not_lost_while_the_cure_can_still_save_them():
+    agg = make_agg()
+    _everyone(agg, ["INCUBATING", "OVERT", "DEAD"])
+    agg.successful_run_ids = {str(i) for i in range(agg.cure_runs_for_100)}
+    assert agg.game_status()["loss"] is False
+
+
+def test_not_lost_while_someone_healthy_remains():
+    agg = make_agg()
+    _everyone(agg, ["INCUBATING", "OVERT", "HEALTHY"])
+    assert agg.game_status()["loss"] is False
