@@ -70,13 +70,14 @@
           <circle cx="32" cy="32" r="22"></circle><circle cx="32" cy="32" r="3"></circle>
           <path d="M32 2v18M32 44v18M2 32h18M44 32h18"></path>
         </svg>
+        <span id="reticle-tip"></span>
       </div>
       <div id="start-overlay" hidden>
         <div class="start-card">
           <h2>OUTBREAK DRILL</h2>
           <p class="muted" id="start-info"></p>
           <div class="start-trust">
-            <label for="start-trust-slider">Trust threshold</label>
+            <label for="start-trust-slider">Trust</label>
             <input type="range" id="start-trust-slider" min="0" max="1" step="0.05" value="0.5" />
             <b id="start-trust-value">0.50</b>
           </div>
@@ -84,17 +85,19 @@
           <div class="trust-sides">
             <div class="trust-side">
               <b>LOW trust</b>
+              <p>Nodes keep to themselves: few trusted channels, so zombies have a hard time spreading.</p>
+              <p class="risk">But the cure has few routes and comes slowly.</p>
+            </div>
+            <div class="trust-side">
+              <b>HIGH trust</b>
               <p>Neighbors quickly open <span class="blue">trusted channels</span> (the blue dashed links).
                 Cure couriers only travel on those, so research is fast.</p>
               <p class="risk">But zombies infect mostly through trusted channels too.</p>
             </div>
-            <div class="trust-side">
-              <b>HIGH trust</b>
-              <p>Nodes keep to themselves: few trusted channels, so zombies have a hard time spreading.</p>
-              <p class="risk">But the cure has few routes and comes slowly.</p>
-            </div>
           </div>
           <p class="hint">You can move the slider during the game too.</p>
+          <p class="warn">Snipe kills whoever you hit. The cure saves an infected node,
+            but <b>kills a healthy one</b>.</p>
           <button id="btn-start">▶ Start game</button>
         </div>
       </div>

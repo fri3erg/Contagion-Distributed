@@ -183,6 +183,10 @@ const QUIPS = {
     "I miss the old days.", "Washed my hands. Twice.", "Masks on, folks.",
     "Who ate my snacks?", "Feeling trusted today.", "Keep calm and carry on.",
   ],
+  cureStart: ["Start the cure!", "We need a cure, now!", "Get the lab going!", "Somebody start the cure!",
+    "Sending samples for a cure!", "Cure research, go go go!", "Time to make a cure.", "Couriers, move out!"],
+  poked: ["Hey!", "Can I help you?", "Personal space, please.", "I'm fine, really.", "Stop poking me!",
+    "What?", "I feel great!", "Don't look at me like that.", "Who, me?", "Busy here.", "Hi there!"],
   zombieIdle: ["Braaains...", "Hhhrrnn.", "...packets...", "Grrr.", "Truuust meee...", "Sync... with... me...",
     "Mmmh, neighbors."],
 };

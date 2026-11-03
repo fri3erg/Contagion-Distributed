@@ -510,10 +510,22 @@ body.aiming, body.aiming * { cursor: none !important; }
 /* -- start screen: what trust does --------------------------------------- */
 .trust-now { min-height: 18px; color: var(--cure); font-weight: 600; font-size: 13px; }
 .trust-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.trust-side { background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 6px; padding: 10px 12px; font-size: 12px; line-height: 1.5; }
+.trust-side { display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--border-2); border-radius: 6px; padding: 10px 12px; font-size: 12px; line-height: 1.5; }
 .trust-side b { display: block; letter-spacing: 2px; color: var(--hazard); margin-bottom: 4px; }
 .trust-side p { margin: 0 0 6px; color: var(--text); }
-.trust-side .risk { color: var(--danger); margin: 0; }
+.trust-side .risk { color: var(--danger); margin: auto 0 0; }  /* both cards end on their risk line */
+.start-card .warn { margin: 0; font-size: 12px; color: var(--danger); line-height: 1.5; }
+.start-card .warn b { color: #ffffff; }
+
+/* player view: the legend moves right, out from under the bulletin */
+body.player-view #graph-legend { left: auto; right: 12px; justify-content: flex-end; max-width: 60%; }
+
+#reticle-tip {
+  position: absolute; top: 66px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 12px; font-weight: 700; letter-spacing: 1px; padding: 3px 8px; border-radius: 3px; color: var(--ink);
+}
+#reticle.snipe #reticle-tip { background: var(--danger); }
+#reticle.cure #reticle-tip { background: var(--cure); }
 .trust-side .blue { color: var(--cure); font-weight: 600; }
 
 /* -- strip: the cure box is a progress bar -------------------------------- */

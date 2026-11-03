@@ -195,7 +195,12 @@ function renderGraph() {
     }
     const circle = svgEl("circle", { cx: p.x, cy: p.y, r: R, class: "node-dot" }, g);
     circle.dataset.id = id;
-    circle.addEventListener("click", () => selectNode(id));
+    circle.addEventListener("click", () => {
+      // in player view there's nothing to inspect: the node just talks back
+      if (!state.playerView) return selectNode(id);
+      const s = shownState(id);
+      if (s !== "DEAD") say(id, quipText(s === "OVERT" ? "zombieIdle" : "poked"), { urgent: true });
+    });
     const face = drawFace(g, id, p.x, p.y, R);
     const name = svgEl("text", { class: "node-name", x: p.x, y: p.y + R + 15 }, g);
     name.textContent = `${nodeName(id)} · ${short(id)}`;
@@ -214,13 +219,16 @@ function updateNode(id) {
   const s = shownState(id);
   const st = state.status[id];
   const stale = st && (Date.now() / 1000 - st.ts) > STALE_S;
-  ne.circle.setAttribute("class", `node-dot ${s}${state.selected === id ? " selected" : ""}${stale ? " stale" : ""}`);
+  // keep the aim highlight through the regular redraws
+  const aimed = aim && aim.target === id ? ` target${aim.action === "cure" ? " cure-target" : ""}` : "";
+  const selected = state.selected === id && !state.playerView ? " selected" : "";
+  ne.circle.setAttribute("class", `node-dot ${s}${selected}${stale ? " stale" : ""}${aimed}`);
 
   setMood(ne.face, s === "OVERT" ? "zombie" : s === "DEAD" ? "dead" : s === "CURED" ? "cured"
     : (state.worriedUntil[id] || 0) > Date.now() ? "worried" : "happy");
 
   let sub = s === "OVERT" ? "zombie" : s.toLowerCase();
-  if (s === "INCUBATING" && st?.waiting_for_victim && st?.ticks_to_overt <= 0) sub += " · waiting for a victim";
+  if (s === "INCUBATING" && st?.hunting) sub += " · hunting!";
   else if (s === "INCUBATING" && st?.ticks_to_overt != null) sub += ` · overt in ${st.ticks_to_overt}t`;
   if (stale && !state.playerView) sub += " · no status!";
   ne.sub.textContent = sub;
@@ -490,7 +498,7 @@ function renderStatus() {
   // g.over is decided once by the aggregator and sticks until restart
   if (g.over === "loss") {
     els.banner.className = "loss";
-    els.banner.textContent = "OUTBREAK COMPLETE — every remaining node has turned. You lost. Press restart to play again.";
+    els.banner.textContent = "OUTBREAK COMPLETE — nobody healthy is left. You lost. Press restart to play again.";
   } else if (g.over === "stable") {
     els.banner.className = "win";
     els.banner.textContent = `Infection wiped out! Final score: ${g.score} / ${g.total} nodes alive.`;
@@ -744,6 +752,8 @@ function headline(ev) {
       return ev.died_at ? `A cure courier went missing near ${who(ev.died_at)}` : null;
     case "state_change":
       return ev.to === "OVERT" ? `<span class="bad">ZOMBIE sighted at ${n}!</span>` : null;
+    case "outbreak_detected":
+      return ev._first ? `<b>Outbreak confirmed: ${n} starts sending samples, cure research begins</b>` : null;
     case "player_action":
       if (ev.action === "snipe") {
         return ev.correct ? `<span class="ok">${n} neutralised — it was infected</span>`
@@ -799,6 +809,10 @@ function rebuildLog() {
 }
 
 function pushEvent(ev) {
+  if (ev.type === "outbreak_detected" && !state.researchStarted) {
+    state.researchStarted = true;
+    ev._first = true;
+  }
   if (ev.type === "alert_raised") {
     state.alertCounts[ev.about] = (state.alertCounts[ev.about] || 0) + 1;
     ev._nth = state.alertCounts[ev.about];
@@ -906,6 +920,11 @@ function eventQuip(ev) {
         const witness = aliveNeighbor(ev.node);
         if (witness) { worry(witness); say(witness, quipText("turned", ev.node), { urgent: true }); }
       }
+      break;
+    case "outbreak_detected":
+      // the node has just noticed and starts sending cure couriers;
+      // the first one of the game always gets to shout it
+      say(ev.node, quipText("cureStart"), { urgent: !!ev._first });
       break;
     case "cure_run_result": {
       const path = Array.isArray(ev.path) ? ev.path : [];
@@ -1016,12 +1035,13 @@ function connect() {
       const anyStatus = Object.values(state.status)[0];
       if (anyStatus) {
         els.trustSlider.value = anyStatus.threshold;
-        els.pvTrust.value = anyStatus.threshold;
-        els.pvTrustValue.textContent = Number(anyStatus.threshold).toFixed(2);
+        els.pvTrust.value = 1 - anyStatus.threshold;
+        els.pvTrustValue.textContent = (1 - anyStatus.threshold).toFixed(2);
         els.trustValue.textContent = Number(anyStatus.threshold).toFixed(2);
       }
       state.events = [];
       state.alertCounts = {};
+      state.researchStarted = false;
       for (const ev of data.recent_events) pushEvent(ev);
       if (state.gameStatus.game !== state.shownForGame) {
         state.shown = {};
@@ -1091,13 +1111,14 @@ async function setThreshold(value) {
   });
   els.trustSlider.value = value;
   els.trustValue.textContent = Number(value).toFixed(2);
-  els.pvTrust.value = value;
-  els.pvTrustValue.textContent = Number(value).toFixed(2);
+  // the player sees trust (high = trusting); the nodes get a threshold (its opposite)
+  els.pvTrust.value = 1 - value;
+  els.pvTrustValue.textContent = (1 - value).toFixed(2);
 }
 
 async function startGame() {
   // the threshold picked on the start screen goes out before the clocks run
-  await setThreshold(Number(els.startTrustSlider.value));
+  await setThreshold(1 - Number(els.startTrustSlider.value));
   await setSpeed({ paused: false });
 }
 
@@ -1125,9 +1146,9 @@ els.btnPause.addEventListener("click", () =>
   state.gameStatus.started ? setSpeed({ paused: !state.gameStatus.speed?.paused }) : startGame());
 els.btnStart.addEventListener("click", startGame);
 // one line under the slider saying what the current choice means
-function explainTrust(v) {
-  if (v <= 0.3) return "Open network: the cure moves fast, but so do the zombies.";
-  if (v < 0.65) return "Balanced: trusted channels open up over the first days.";
+function explainTrust(trust) {
+  if (trust >= 0.7) return "Open network: the cure moves fast, but so do the zombies.";
+  if (trust > 0.35) return "Balanced: trusted channels open up over the first days.";
   return "Lockdown: zombies spread slowly, but the cure will take a long time.";
 }
 function updateStartTrust() {
@@ -1191,7 +1212,7 @@ els.pvRestart.addEventListener("click", restartGame);
 els.pvTrust.addEventListener("input", () => {
   els.pvTrustValue.textContent = Number(els.pvTrust.value).toFixed(2);
 });
-els.pvTrust.addEventListener("change", () => setThreshold(Number(els.pvTrust.value)));
+els.pvTrust.addEventListener("change", () => setThreshold(1 - Number(els.pvTrust.value)));
 
 // -- drag-and-drop tools: drag SNIPE or CURE onto a node ------------------------
 
@@ -1239,6 +1260,8 @@ function startAim(e) {
   aim = { action: tool.dataset.action, target: null };
   document.body.classList.add("aiming");
   els.reticle.className = aim.action;
+  $("reticle-tip").textContent = aim.action === "cure"
+    ? "CURE: saves the infected, kills the healthy" : "SNIPE: kills whoever you hit";
   els.reticle.hidden = false;
   aim.tool = tool;
   onAimMove(e);
