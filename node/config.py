@@ -70,6 +70,8 @@ class Config:
     # Infection transmission (Spec sec. 4, 14)
     infect_p_baseline_min: float = field(default_factory=lambda: _env_float("INFECT_P_BASELINE_MIN", 0.01))
     infect_p_baseline_max: float = field(default_factory=lambda: _env_float("INFECT_P_BASELINE_MAX", 0.02))
+    # a ripe carrier that hasn't infected anyone yet ("hunting"), per contact
+    infect_p_hunting: float = field(default_factory=lambda: _env_float("INFECT_P_HUNTING", 0.12))
     infect_p_trust_min: float = field(default_factory=lambda: _env_float("INFECT_P_TRUST_MIN", 0.05))
     infect_p_trust_max: float = field(default_factory=lambda: _env_float("INFECT_P_TRUST_MAX", 0.15))
 

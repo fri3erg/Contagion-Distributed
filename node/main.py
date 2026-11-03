@@ -149,6 +149,7 @@ class Node:
             patient_zero=self.is_patient_zero,
             outbreak_known=self.outbreak_known,
             waiting_for_victim=self.state.waiting_for_victim,
+            hunting=self.state.hunting,
             overt_cap_tick=self.state.overt_cap_tick,
             down=self.suspicion.down_neighbors(),
         )

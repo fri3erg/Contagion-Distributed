@@ -32,6 +32,9 @@ def roll_exposure(state: "StateMachine", cfg: "Config", rng, tier: str) -> bool:
         # on every tier, as an active retry on top of the tier-specific roll.
         return rng.random() < rng.uniform(cfg.infect_p_baseline_min, cfg.infect_p_baseline_max)
     if state.state.value == "INCUBATING":
+        if state.hunting:
+            # ripe and nobody caught it yet: it pushes hard on every contact
+            return rng.random() < cfg.infect_p_hunting
         # Passive only: ambient rate regardless of tier.
         return rng.random() < rng.uniform(cfg.infect_p_baseline_min, cfg.infect_p_baseline_max)
     return False

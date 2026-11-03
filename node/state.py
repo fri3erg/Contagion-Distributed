@@ -42,6 +42,9 @@ class StateMachine:
         # learns that from the victim), or at the latest at this tick.
         self.overt_cap_tick: int | None = None
         self.has_spread: bool = False
+        # incubation is over but nobody caught it yet: the carrier goes
+        # looking for a victim (much more infectious, still covert)
+        self.hunting: bool = False
         self.state_changed_at: float = time.time()
 
     # -- queries -----------------------------------------------------
@@ -91,7 +94,9 @@ class StateMachine:
         if self.incubation_end_tick is None or current_tick < self.incubation_end_tick:
             return False
         if not self.has_spread and current_tick < self.overt_cap_tick:
+            self.hunting = True
             return False
+        self.hunting = False
         self.state = NodeState.OVERT
         self.state_changed_at = time.time()
         return True
