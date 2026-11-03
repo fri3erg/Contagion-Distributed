@@ -45,7 +45,7 @@ dies either way). The **cure** tool fills up as research progresses;
 once it's ready, drag it onto a node to cure it (it kills the node if it
 was healthy). There's no limit on either, but every mistake costs a
 survivor. The trust threshold decides which links use the reliable TCP
-channel (shown as moving yellow dashes): more trust makes the cure
+channel (shown as moving blue dashes, the only way cure couriers travel): more trust makes the cure
 faster but helps zombies spread.
 
 The game ends when the infection is gone or when every node left has
