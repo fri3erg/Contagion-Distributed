@@ -1,153 +1,50 @@
 {
+  "description": "Hand-designed map: four neighbourhoods (west 00-05, north 06-11, east 12-18, south 19-24) joined by bridges and a central crossroads (node-10). x, y are map positions from 0 to 1 (y grows downwards). No two links cross.",
   "nodes": [
-    {
-      "id": "node-00",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-01",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-02",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-03",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-04",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-05",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-06",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-07",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-08",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    },
-    {
-      "id": "node-09",
-      "udp_port": 7000,
-      "tcp_port": 7001,
-      "control_port": 8000
-    }
+    {"id": "node-00", "x": 0.05, "y": 0.30, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-01", "x": 0.15, "y": 0.08, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-02", "x": 0.25, "y": 0.32, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-03", "x": 0.06, "y": 0.66, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-04", "x": 0.18, "y": 0.52, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-05", "x": 0.31, "y": 0.60, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-06", "x": 0.39, "y": 0.08, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-07", "x": 0.52, "y": 0.02, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-08", "x": 0.62, "y": 0.22, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-09", "x": 0.46, "y": 0.30, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-10", "x": 0.50, "y": 0.52, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-11", "x": 0.70, "y": 0.02, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-12", "x": 0.80, "y": 0.14, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-13", "x": 0.94, "y": 0.08, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-14", "x": 0.85, "y": 0.36, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-15", "x": 0.97, "y": 0.42, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-16", "x": 0.77, "y": 0.56, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-17", "x": 0.93, "y": 0.68, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-18", "x": 0.83, "y": 0.92, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-19", "x": 0.40, "y": 0.76, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-20", "x": 0.49, "y": 0.96, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-21", "x": 0.56, "y": 0.72, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-22", "x": 0.66, "y": 0.90, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-23", "x": 0.27, "y": 0.94, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000},
+    {"id": "node-24", "x": 0.68, "y": 0.64, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000}
   ],
   "edges": [
-    [
-      "node-00",
-      "node-01"
-    ],
-    [
-      "node-00",
-      "node-02"
-    ],
-    [
-      "node-00",
-      "node-06"
-    ],
-    [
-      "node-00",
-      "node-08"
-    ],
-    [
-      "node-00",
-      "node-09"
-    ],
-    [
-      "node-01",
-      "node-02"
-    ],
-    [
-      "node-01",
-      "node-05"
-    ],
-    [
-      "node-01",
-      "node-09"
-    ],
-    [
-      "node-02",
-      "node-07"
-    ],
-    [
-      "node-02",
-      "node-09"
-    ],
-    [
-      "node-03",
-      "node-04"
-    ],
-    [
-      "node-03",
-      "node-05"
-    ],
-    [
-      "node-04",
-      "node-05"
-    ],
-    [
-      "node-04",
-      "node-06"
-    ],
-    [
-      "node-05",
-      "node-06"
-    ],
-    [
-      "node-05",
-      "node-07"
-    ],
-    [
-      "node-06",
-      "node-07"
-    ],
-    [
-      "node-06",
-      "node-08"
-    ],
-    [
-      "node-07",
-      "node-08"
-    ],
-    [
-      "node-08",
-      "node-09"
-    ]
+    ["node-00", "node-01"], ["node-01", "node-02"], ["node-00", "node-02"], ["node-00", "node-03"],
+    ["node-03", "node-04"], ["node-02", "node-04"], ["node-04", "node-05"], ["node-02", "node-05"],
+
+    ["node-06", "node-07"], ["node-07", "node-08"], ["node-06", "node-09"], ["node-08", "node-09"],
+    ["node-07", "node-09"], ["node-07", "node-11"], ["node-08", "node-11"],
+
+    ["node-12", "node-13"], ["node-12", "node-14"], ["node-13", "node-14"], ["node-13", "node-15"],
+    ["node-14", "node-15"], ["node-14", "node-16"], ["node-15", "node-17"], ["node-16", "node-17"],
+    ["node-17", "node-18"], ["node-16", "node-18"],
+
+    ["node-19", "node-21"], ["node-19", "node-23"], ["node-19", "node-20"], ["node-20", "node-23"],
+    ["node-20", "node-22"], ["node-21", "node-22"], ["node-21", "node-24"], ["node-22", "node-24"],
+
+    ["node-02", "node-06"], ["node-11", "node-12"], ["node-18", "node-22"], ["node-16", "node-24"],
+    ["node-03", "node-23"], ["node-05", "node-19"],
+
+    ["node-10", "node-09"], ["node-10", "node-05"], ["node-10", "node-21"], ["node-10", "node-24"]
   ],
-  "patient_zero": "node-04",
-  "generated_with": {
-    "n": 10,
-    "k": 4,
-    "rewire_p": 0.15,
-    "seed": 42
-  }
+  "patient_zero": "node-13"
 }

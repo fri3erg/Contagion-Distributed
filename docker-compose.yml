@@ -6,9 +6,9 @@ x-tunables: &tunables
   START_PAUSED: "true"
   INCUBATION_MIN: "15"
   INCUBATION_MAX: "35"
-  CURE_RUN_LENGTH: "3"
+  CURE_RUN_LENGTH: "4"
   CURE_RUNS_FOR_100: "12"
-  RELAY_P_HEALTHY: "0.95"
+  RELAY_P_HEALTHY: "0.966"
   RELAY_P_INFECTED: "0.30"
   CURE_RUN_INTERVAL_MIN: "4"
   CURE_RUN_INTERVAL_MAX: "8"
@@ -24,20 +24,17 @@ x-tunables: &tunables
   TRUST_INCREMENT_SYNC: "0.015"
   HIGH_TRUST_SYNC_PERIOD_TICKS: "4"
   ALERT_TTL: "3"
-  ALERT_AFTER_STREAK: "3"
   HEARTBEAT_PERIOD_TICKS: "1"
   HEARTBEAT_ACK_TIMEOUT_S: "1.0"
   STATUS_PERIOD_S: "1.0"
   TRUST_PENALTY_ANOMALY: "0.1"
   ALERT_COOLDOWN_TICKS: "5"
-  UDP_LOSS: "0.2"
-  INCUBATING_HB_FAIL_P: "0.1"
+  UDP_LOSS: "0.03"
+  UDP_EXTRA_LOSS_INFECTED: "0.1"
 
 x-node: &node
   image: contagion-node
-  build:
-    context: .
-    dockerfile: node/Dockerfile
+  pull_policy: never
   depends_on:
     aggregator:
       condition: service_healthy
@@ -67,10 +64,13 @@ services:
 
   node-00:
     <<: *node
+    build:
+      context: .
+      dockerfile: node/Dockerfile
     environment:
       <<: *tunables
       NODE_ID: "node-00"
-      PEERS: "node-01,node-02,node-06,node-08,node-09"
+      PEERS: "node-01,node-02,node-03"
       PATIENT_ZERO: "false"
 
   node-01:
@@ -78,7 +78,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-01"
-      PEERS: "node-00,node-02,node-05,node-09"
+      PEERS: "node-00,node-02"
       PATIENT_ZERO: "false"
 
   node-02:
@@ -86,7 +86,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-02"
-      PEERS: "node-00,node-01,node-07,node-09"
+      PEERS: "node-01,node-00,node-04,node-05,node-06"
       PATIENT_ZERO: "false"
 
   node-03:
@@ -94,7 +94,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-03"
-      PEERS: "node-04,node-05"
+      PEERS: "node-00,node-04,node-23"
       PATIENT_ZERO: "false"
 
   node-04:
@@ -102,15 +102,15 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-04"
-      PEERS: "node-03,node-05,node-06"
-      PATIENT_ZERO: "true"
+      PEERS: "node-03,node-02,node-05"
+      PATIENT_ZERO: "false"
 
   node-05:
     <<: *node
     environment:
       <<: *tunables
       NODE_ID: "node-05"
-      PEERS: "node-01,node-03,node-04,node-06,node-07"
+      PEERS: "node-04,node-02,node-19,node-10"
       PATIENT_ZERO: "false"
 
   node-06:
@@ -118,7 +118,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-06"
-      PEERS: "node-00,node-04,node-05,node-07,node-08"
+      PEERS: "node-07,node-09,node-02"
       PATIENT_ZERO: "false"
 
   node-07:
@@ -126,7 +126,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-07"
-      PEERS: "node-02,node-05,node-06,node-08"
+      PEERS: "node-06,node-08,node-09,node-11"
       PATIENT_ZERO: "false"
 
   node-08:
@@ -134,7 +134,7 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-08"
-      PEERS: "node-00,node-06,node-07,node-09"
+      PEERS: "node-07,node-09,node-11"
       PATIENT_ZERO: "false"
 
   node-09:
@@ -142,6 +142,126 @@ services:
     environment:
       <<: *tunables
       NODE_ID: "node-09"
-      PEERS: "node-00,node-01,node-02,node-08"
+      PEERS: "node-06,node-08,node-07,node-10"
+      PATIENT_ZERO: "false"
+
+  node-10:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-10"
+      PEERS: "node-09,node-05,node-21,node-24"
+      PATIENT_ZERO: "false"
+
+  node-11:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-11"
+      PEERS: "node-07,node-08,node-12"
+      PATIENT_ZERO: "false"
+
+  node-12:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-12"
+      PEERS: "node-13,node-14,node-11"
+      PATIENT_ZERO: "false"
+
+  node-13:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-13"
+      PEERS: "node-12,node-14,node-15"
+      PATIENT_ZERO: "true"
+
+  node-14:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-14"
+      PEERS: "node-12,node-13,node-15,node-16"
+      PATIENT_ZERO: "false"
+
+  node-15:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-15"
+      PEERS: "node-13,node-14,node-17"
+      PATIENT_ZERO: "false"
+
+  node-16:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-16"
+      PEERS: "node-14,node-17,node-18,node-24"
+      PATIENT_ZERO: "false"
+
+  node-17:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-17"
+      PEERS: "node-15,node-16,node-18"
+      PATIENT_ZERO: "false"
+
+  node-18:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-18"
+      PEERS: "node-17,node-16,node-22"
+      PATIENT_ZERO: "false"
+
+  node-19:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-19"
+      PEERS: "node-21,node-23,node-20,node-05"
+      PATIENT_ZERO: "false"
+
+  node-20:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-20"
+      PEERS: "node-19,node-23,node-22"
+      PATIENT_ZERO: "false"
+
+  node-21:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-21"
+      PEERS: "node-19,node-22,node-24,node-10"
+      PATIENT_ZERO: "false"
+
+  node-22:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-22"
+      PEERS: "node-20,node-21,node-24,node-18"
+      PATIENT_ZERO: "false"
+
+  node-23:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-23"
+      PEERS: "node-19,node-20,node-03"
+      PATIENT_ZERO: "false"
+
+  node-24:
+    <<: *node
+    environment:
+      <<: *tunables
+      NODE_ID: "node-24"
+      PEERS: "node-21,node-22,node-16,node-10"
       PATIENT_ZERO: "false"
 
