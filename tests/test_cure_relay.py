@@ -142,13 +142,26 @@ def test_never_revisits_a_node_in_the_same_run():
     assert node.events.emitted == []  # defensively dropped, not even reported
 
 
-def test_origination_only_from_healthy_or_cured():
-    node = FakeNode("node-02", ["node-03", "node-04"])
+def test_incubating_node_still_starts_cure_runs():
+    # a covert carrier doesn't know it is infected: it researches like anyone
+    node = FakeNode("node-02", ["node-03", "node-04"], relay_p_healthy=1.0)
+    node.outbreak_known = {"tick": 0, "how": "garbled_heartbeat", "source": "node-05"}
     node.state.infect(0)  # INCUBATING now
     with patch("node.gossip.route_message", new=AsyncMock()) as route:
         run(cure_relay.maybe_originate(node))
+    route.assert_called_once()
+
+
+def test_zombie_starts_no_cure_runs():
+    from node.state import NodeState
+
+    node = FakeNode("node-02", ["node-03", "node-04"], relay_p_healthy=1.0)
+    node.outbreak_known = {"tick": 0, "how": "garbled_heartbeat", "source": "node-05"}
+    node.state.infect(0)
+    node.state.state = NodeState.OVERT
+    with patch("node.gossip.route_message", new=AsyncMock()) as route:
+        run(cure_relay.maybe_originate(node))
     route.assert_not_called()
-    assert node.events.emitted == []
 
 
 def test_origination_from_healthy_sends_first_hop():

@@ -32,8 +32,9 @@ async def maybe_originate(node: "Node") -> None:
     node.next_cure_run_tick = node.tick + node.rng.randint(
         node.cfg.cure_run_interval_min, node.cfg.cure_run_interval_max)
 
-    if node.state.state.value not in ("HEALTHY", "CURED"):
-        return  # only HEALTHY/CURED nodes auto-originate runs
+    if node.state.state.value not in ("HEALTHY", "INCUBATING", "CURED"):
+        return  # zombies and the dead start no runs; a covert carrier
+        # doesn't know it is infected, so it researches like anyone else
 
     run_id = uuid.uuid4().hex
     path = [node.cfg.node_id]
