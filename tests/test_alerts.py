@@ -22,7 +22,6 @@ class FakeConfig:
     peers: list = field(default_factory=lambda: ["node-01", "node-02"])
     alert_ttl: int = 3
     alert_cooldown_ticks: int = 10
-    alert_after_streak: int = 3
     trust_penalty_anomaly: float = 0.0
 
 
@@ -114,18 +113,17 @@ def test_missing_reply_does_not_make_node_aware():
     assert node.learned == []
 
 
-def test_only_garbled_alerts_spread_awareness():
+def test_alerts_never_start_research():
+    # only witnesses research: hearing about a zombie second-hand is not enough
     node = FakeNode()
     with route:
-        asyncio.run(alerts.handle_alert(node, {"type": "alert", "about": "node-05",
-                                               "reason": "unresponsive", "from": "node-03", "seq": 1, "ttl": 0}))
-        assert node.learned == []
-        asyncio.run(alerts.handle_alert(node, {"type": "alert", "about": "node-05",
-                                               "reason": "garbled", "from": "node-03", "seq": 2, "ttl": 0}))
-    assert node.learned == [("alert", "node-03")]
+        for seq, reason in enumerate(("unresponsive", "garbled")):
+            asyncio.run(alerts.handle_alert(node, {"type": "alert", "about": "node-05",
+                                                   "reason": reason, "from": "node-03", "seq": seq, "ttl": 0}))
+    assert node.learned == []
 
 
-# -- alerts need a streak of bad heartbeats ----------------------------
+# -- every bad heartbeat raises an alert (within the cooldown) ---------
 
 def _anomalies(node, kinds):
     for kind in kinds:
@@ -134,21 +132,11 @@ def _anomalies(node, kinds):
         node.run_spawned()
 
 
-def test_three_bad_heartbeats_in_a_row_raise_an_alert():
+def test_one_bad_heartbeat_raises_an_alert():
     node = FakeNode()
-    _anomalies(node, ["timeout", "late"])
-    assert raised(node) == []
     _anomalies(node, ["timeout"])
     assert len(raised(node)) == 1
     assert raised(node)[0]["reason"] == "unresponsive"
-
-
-def test_good_reply_breaks_the_streak():
-    node = FakeNode()
-    _anomalies(node, ["timeout", "timeout"])
-    node.suspicion.record_good_reply("node-01")
-    _anomalies(node, ["timeout"])
-    assert raised(node) == []
 
 
 def test_garbled_reply_alerts_immediately():
@@ -160,25 +148,16 @@ def test_garbled_reply_alerts_immediately():
 
 # -- graceful leave: a sniped node says goodbye --------------------------
 
-def test_leave_message_marks_neighbor_down_and_makes_aware():
+def test_leave_message_marks_neighbor_down_but_starts_no_research():
+    # seeing someone shot is not seeing a zombie: only a garbled reply from a
+    # neighbour starts cure research
     node = FakeNode()
     with route:
         asyncio.run(gossip._handle_leave(node, {"type": "leave", "from": "node-01", "epoch": 0}))
         node.run_spawned()
     assert node.suspicion.is_down("node-01")
-    assert ("neighbor_killed", "node-01") in node.learned
-    assert raised(node)[0]["reason"] == "killed"
-
-
-def test_killed_alert_spreads_awareness_even_within_cooldown():
-    node = FakeNode()
-    with route:
-        asyncio.run(alerts.raise_local_alert(node, "node-01", "unresponsive"))
-        asyncio.run(alerts.raise_local_alert(node, "node-01", "killed"))
-        asyncio.run(alerts.handle_alert(node, {"type": "alert", "about": "node-05",
-                                               "reason": "killed", "from": "node-03", "seq": 9, "ttl": 0}))
-    assert [e["reason"] for e in raised(node)] == ["unresponsive", "killed"]
-    assert ("alert", "node-03") in node.learned
+    assert node.learned == []
+    assert raised(node) == []  # a shot neighbour is news, not suspicion
 
 
 def test_announce_leave_tells_every_neighbor_even_once_dead():

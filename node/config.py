@@ -45,8 +45,10 @@ class Config:
     aggregator_url: str = field(default_factory=lambda: os.environ.get(
         "AGGREGATOR_URL", "http://aggregator:8000"))
 
-    # Fraction of UDP datagrams the sender drops on purpose (lossy cheap tier)
-    udp_loss: float = field(default_factory=lambda: _env_float("UDP_LOSS", 0.2))
+    # Fraction of UDP datagrams the sender drops on purpose (lossy cheap tier),
+    # and the extra share an infected sender drops on top of that (its tell)
+    udp_loss: float = field(default_factory=lambda: _env_float("UDP_LOSS", 0.03))
+    udp_extra_loss_infected: float = field(default_factory=lambda: _env_float("UDP_EXTRA_LOSS_INFECTED", 0.1))
 
     # Simulation clock
     tick_ms: int = field(default_factory=lambda: _env_int("TICK_MS", 5000))
@@ -58,9 +60,9 @@ class Config:
     incubation_max: int = field(default_factory=lambda: _env_int("INCUBATION_MAX", 35))
 
     # Cure relay (Spec sec. 5, 14)
-    cure_run_length: int = field(default_factory=lambda: _env_int("CURE_RUN_LENGTH", 3))
+    cure_run_length: int = field(default_factory=lambda: _env_int("CURE_RUN_LENGTH", 4))
     cure_runs_for_100: int = field(default_factory=lambda: _env_int("CURE_RUNS_FOR_100", 12))
-    relay_p_healthy: float = field(default_factory=lambda: _env_float("RELAY_P_HEALTHY", 0.95))
+    relay_p_healthy: float = field(default_factory=lambda: _env_float("RELAY_P_HEALTHY", 0.966))
     relay_p_infected: float = field(default_factory=lambda: _env_float("RELAY_P_INFECTED", 0.30))
     cure_run_interval_min: int = field(default_factory=lambda: _env_int("CURE_RUN_INTERVAL_MIN", 4))
     cure_run_interval_max: int = field(default_factory=lambda: _env_int("CURE_RUN_INTERVAL_MAX", 8))
@@ -81,15 +83,11 @@ class Config:
     trust_increment_heartbeat: float = field(default_factory=lambda: _env_float("TRUST_INCREMENT_HEARTBEAT", 0.03))
     trust_increment_sync: float = field(default_factory=lambda: _env_float("TRUST_INCREMENT_SYNC", 0.015))
     trust_penalty_anomaly: float = field(default_factory=lambda: _env_float("TRUST_PENALTY_ANOMALY", 0.1))
-    # Chance an INCUBATING node silently skips a heartbeat reply (its "tell")
-    incubating_hb_fail_p: float = field(default_factory=lambda: _env_float("INCUBATING_HB_FAIL_P", 0.1))
     high_trust_sync_period_ticks: int = field(default_factory=lambda: _env_int("HIGH_TRUST_SYNC_PERIOD_TICKS", 4))
 
     # Alerts (Spec sec. 6)
     alert_ttl: int = field(default_factory=lambda: _env_int("ALERT_TTL", 3))
     alert_cooldown_ticks: int = field(default_factory=lambda: _env_int("ALERT_COOLDOWN_TICKS", 5))
-    # bad heartbeats in a row before a node raises an alert about a neighbor
-    alert_after_streak: int = field(default_factory=lambda: _env_int("ALERT_AFTER_STREAK", 3))
 
     # Heartbeat
     heartbeat_period_ticks: int = field(default_factory=lambda: _env_int("HEARTBEAT_PERIOD_TICKS", 1))

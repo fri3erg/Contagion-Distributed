@@ -26,20 +26,11 @@ class SuspicionTracker:
 
     def __init__(self):
         self.anomaly_counts: dict[str, int] = {}
-        self.anomaly_streak: dict[str, int] = {}
         self.consecutive_misses: dict[str, int] = {}
 
     def record_anomaly(self, neighbor: str) -> int:
         self.anomaly_counts[neighbor] = self.anomaly_counts.get(neighbor, 0) + 1
-        self.anomaly_streak[neighbor] = self.anomaly_streak.get(neighbor, 0) + 1
         return self.anomaly_counts[neighbor]
-
-    def streak(self, neighbor: str) -> int:
-        """Bad heartbeats in a row from this neighbor (any kind)."""
-        return self.anomaly_streak.get(neighbor, 0)
-
-    def record_good_reply(self, neighbor: str) -> None:
-        self.anomaly_streak[neighbor] = 0
 
     def record_miss(self, neighbor: str) -> bool:
         """A heartbeat got no reply at all. Returns True if the neighbor
@@ -72,7 +63,7 @@ async def raise_local_alert(node: "Node", about: str, reason: str) -> None:
     # A node may keep complaining about the same neighbor, but not more
     # than once per cooldown: suspicion builds up as a rate over time.
     last = node.last_alert_tick.get(about)
-    if reason != "killed" and last is not None and node.tick - last < node.cfg.alert_cooldown_ticks:
+    if last is not None and node.tick - last < node.cfg.alert_cooldown_ticks:
         return
     node.last_alert_tick[about] = node.tick
     node.alert_seq += 1
@@ -96,10 +87,9 @@ async def handle_alert(node: "Node", msg: dict) -> None:
         return  # already relayed this exact alert; stop the flood here
     node.seen_alerts.add(dedup_key)
     node.stats["alerts_seen"] += 1
-    if msg.get("reason") in ("garbled", "killed"):
-        # only zombies garble replies, and a node being shot means the
-        # outbreak is real; a missing reply could just be loss
-        node.learn_of_outbreak("alert", origin)
+    # Hearing about a zombie does not start cure research: only a witness
+    # (a garbled reply from a zombie next door) does. Otherwise one alert flood
+    # set every node researching at once and the cure was over in days.
 
     await node.events.emit("alert_seen", about=about, reason=msg.get("reason"), origin=origin,
                            via=msg.get("via"), ttl=ttl)

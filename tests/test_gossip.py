@@ -25,14 +25,15 @@ class FakeConfig:
     peers: list = field(default_factory=lambda: ["node-01", "node-02"])
     udp_port: int = 7000
     udp_loss: float = 0.0
-    alert_after_streak: int = 99
     trust_penalty_anomaly: float = 0.1
     trust_increment_heartbeat: float = 0.0
-    incubating_hb_fail_p: float = 0.0
+    udp_extra_loss_infected: float = 0.0
     infect_p_baseline_min: float = 0.0
     infect_p_baseline_max: float = 0.0
     infect_p_trust_min: float = 0.0
     infect_p_trust_max: float = 0.0
+    alert_ttl: int = 3
+    alert_cooldown_ticks: int = 5
 
 
 class RecordingTransport:
@@ -64,6 +65,9 @@ class FakeNode:
         self.epoch = 0
         self.tick = 0
         self.outbreak_known = None
+        self.seen_alerts = set()
+        self.last_alert_tick = {}
+        self.alert_seq = 0
         self._pending = []
 
     def spawn(self, coro):
@@ -73,8 +77,10 @@ class FakeNode:
         pass
 
     def run_spawned(self):
-        while self._pending:
-            asyncio.run(self._pending.pop(0))
+        # spawned work may raise alerts; keep those off the network
+        with patch("node.gossip.route_message", new=AsyncMock(return_value="udp")):
+            while self._pending:
+                asyncio.run(self._pending.pop(0))
 
 
 def run(coro):
@@ -111,7 +117,6 @@ def test_anomaly_decays_trust_and_reports_tier_flip():
     node.trust.set_threshold(0.5)
     node.trust.bump("node-01", 0.45)  # 0.1 + 0.45 = 0.55 -> tcp
     gossip._record_anomaly(node, "node-01", "timeout")
-    gossip._record_anomaly(node, "node-01", "timeout")  # second in a row costs trust
     node.run_spawned()
     assert abs(node.trust.score("node-01") - 0.45) < 1e-9
     flips = [e for e in node.events.emitted if e["type"] == "tier_change"]
@@ -136,16 +141,17 @@ def _ping(node):
         run(gossip._handle_heartbeat_request(node, msg))
 
 
-def test_incubating_tell_drops_reply():
-    node = FakeNode(incubating_hb_fail_p=1.0)
+def test_infected_node_loses_extra_packets():
+    # the hidden infection's tell: on top of the normal loss, an infected
+    # node loses an extra share of what it sends
+    node = FakeNode(udp_loss=0.0, udp_extra_loss_infected=1.0)
     node.state.infect(0)
     _ping(node)
     assert node.udp_transport.sent == []
-    assert any(e.get("behavior") == "tell_dropped" for e in node.events.emitted)
 
 
-def test_healthy_node_has_no_tell():
-    node = FakeNode(incubating_hb_fail_p=1.0)
+def test_healthy_node_has_no_extra_loss():
+    node = FakeNode(udp_loss=0.0, udp_extra_loss_infected=1.0)
     _ping(node)
     assert len(node.udp_transport.sent) == 1
 
@@ -180,12 +186,13 @@ def test_caught_message_lets_the_carrier_turn():
     assert node.state.has_spread
 
 
-def test_single_lost_reply_costs_no_trust():
+def test_every_missed_reply_costs_trust():
+    # kept simple on purpose: each bad reply costs trust, even a first one
     node = FakeNode(trust_penalty_anomaly=0.1)
-    before = node.trust.score("node-01")
+    node.trust.bump("node-01", 0.4)  # 0.1 + 0.4 = 0.5
     gossip._record_anomaly(node, "node-01", "timeout")
     node.run_spawned()
-    assert node.trust.score("node-01") == before
+    assert abs(node.trust.score("node-01") - 0.4) < 1e-9
 
 
 def test_trust_starts_at_configured_level():

@@ -122,13 +122,6 @@ async def _handle_heartbeat_request(node: "Node", msg: dict) -> None:
     nonce = msg.get("nonce")
     await _receive_exposure(node, msg, "heartbeat")
 
-    # The hidden infection's tell: now and then it just doesn't answer.
-    # From outside this looks exactly like a lost UDP packet.
-    if (node.state.state.value == "INCUBATING"
-            and node.rng.random() < node.cfg.incubating_hb_fail_p):
-        await node.events.emit("heartbeat_misbehave", to=sender, behavior="tell_dropped")
-        return
-
     if node.state.answers_heartbeat_normally:
         ack = {
             "type": "heartbeat_ack", "from": node.cfg.node_id, "ts": msg.get("ts"),
@@ -177,7 +170,6 @@ async def _handle_heartbeat_ack(node: "Node", msg: dict) -> None:
 
     if valid and on_time:
         if sender:
-            node.suspicion.record_good_reply(sender)
             _bump_trust(node, sender, node.cfg.trust_increment_heartbeat)
         return
 
@@ -209,22 +201,19 @@ def _record_anomaly(node: "Node", neighbor: str, kind: str) -> None:
         # a missing or late reply may just be a lost packet; a garbled one
         # is something only a zombie does, so that's proof of an outbreak
         node.learn_of_outbreak("garbled_heartbeat", neighbor)
-    # Trust is earned slowly and lost quickly -- but one lost reply is just
-    # the lossy tier doing its thing, so only a repeat costs trust.
-    if node.suspicion.streak(neighbor) >= 2 and node.trust.decay(neighbor, node.cfg.trust_penalty_anomaly):
+    # Trust is earned slowly and lost quickly: every bad reply costs some.
+    if node.trust.decay(neighbor, node.cfg.trust_penalty_anomaly):
         node.spawn(node.events.emit("tier_change", neighbor=neighbor,
                                     tier=node.trust.tier(neighbor),
                                     score=round(node.trust.score(neighbor), 3),
                                     threshold=node.trust.threshold, cause="anomaly"))
     node.stats["heartbeat_anomalies"] += 1
-    # One lost packet proves nothing (the cheap tier loses plenty); a node
-    # only speaks up after a streak of bad replies, or a garbled one.
-    raise_alert = kind == "garbled" or node.suspicion.streak(neighbor) >= node.cfg.alert_after_streak
+    # Every bad reply raises an alert; the alert cooldown keeps a node from
+    # complaining about the same neighbour more than once every few days.
     node.spawn(node.events.emit("heartbeat_anomaly", about=neighbor, kind=kind,
-                                count=count, alerted=raise_alert))
-    if raise_alert:
-        node.spawn(alerts.raise_local_alert(
-            node, neighbor, "garbled" if kind == "garbled" else "unresponsive"))
+                                count=count, alerted=True))
+    node.spawn(alerts.raise_local_alert(
+        node, neighbor, "garbled" if kind == "garbled" else "unresponsive"))
 
 
 ADDR_TTL_S = 5.0
@@ -259,8 +248,13 @@ async def _udp_send(node: "Node", neighbor: str, msg: dict) -> None:
         return
     # Simulated loss on the cheap tier. Docker's virtual network never drops
     # anything, so the sender rolls it: this is what makes low-trust links
-    # unreliable, and what makes healthy nodes look bad now and then.
-    if node.rng.random() < node.cfg.udp_loss:
+    # unreliable, and what makes healthy nodes look bad now and then. An
+    # infected node also loses an extra share on top -- the hidden
+    # infection's only tell on this channel, and from outside it looks
+    # exactly like ordinary loss.
+    infected = node.state.state.value in ("INCUBATING", "OVERT")
+    if node.rng.random() < node.cfg.udp_loss or (
+            infected and node.rng.random() < node.cfg.udp_extra_loss_infected):
         node.stats["udp_dropped"] += 1
         return
     msg.setdefault("epoch", node.epoch)
@@ -417,6 +411,5 @@ async def _handle_leave(node: "Node", msg: dict) -> None:
         return
     node.suspicion.mark_down(sender)
     await node.events.emit("neighbor_down", neighbor=sender, misses=0, reason="left")
-    # a neighbor being shot means the outbreak is real
-    node.learn_of_outbreak("neighbor_killed", sender)
-    node.spawn(alerts.raise_local_alert(node, sender, "killed"))
+    # seeing a neighbour shot is not seeing a zombie: it starts no research,
+    # and it is not suspicion either, so no alert
