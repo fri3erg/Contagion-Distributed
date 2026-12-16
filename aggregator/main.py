@@ -56,7 +56,8 @@ class Aggregator:
         self.epoch = self._new_epoch()
         self.game_number = 1
         self.patient_zero = topology["patient_zero"]
-        self.speed = {"tick_ms": int(os.environ.get("TICK_MS", 5000)), "paused": True}
+        self.normal_tick_ms = int(os.environ.get("TICK_MS", 5000))
+        self.speed = {"tick_ms": self.normal_tick_ms, "paused": True}
         self.started = False
         self.over: str | None = None  # "loss" / "stable" / "time_up" once the game has ended
         self.max_ticks = int(os.environ.get("MAX_TICKS", 365))
@@ -106,7 +107,8 @@ class Aggregator:
             self.game_number += 1
             self.patient_zero = random.choice(list(self.nodes_by_id))
             self.topology["patient_zero"] = self.patient_zero
-            self.speed["paused"] = True
+            # every game starts paused at normal speed (the 1x button)
+            self.speed = {"tick_ms": self.normal_tick_ms, "paused": True}
             self.started = False
             self.over = None
             self.reset_at = time.time()
@@ -316,7 +318,7 @@ class Aggregator:
                 about = event.get("about")
                 already_dead = self.node_states.get(about, {}).get("state") == "DEAD"
                 # a node going silent because it was shot is not suspicious
-                if etype == "alert_raised" and event.get("reason") != "killed" and not already_dead:
+                if etype == "alert_raised" and not already_dead:
                     self.alerts_about[about] = self.alerts_about.get(about, 0) + 1
 
         await self._check_game_over()
@@ -523,6 +525,13 @@ def build_app(topology: dict, dashboard_dir: str, cure_runs_for_100: int,
               snipe_budget: int, cure_budget: int) -> web.Application:
     app = web.Application()
     app["agg"] = Aggregator(topology, cure_runs_for_100, snipe_budget, cure_budget)
+
+    async def _always_revalidate(_request: web.Request, response: web.StreamResponse) -> None:
+        # Browsers must check for a newer page, script or stylesheet on every
+        # load (a cheap ETag check), or after an update they can keep running
+        # a stale mix of old and new dashboard files.
+        response.headers.setdefault("Cache-Control", "no-cache")
+    app.on_response_prepare.append(_always_revalidate)
     app.add_routes(routes)
     if os.path.isdir(dashboard_dir):
         async def index(_request: web.Request) -> web.FileResponse:

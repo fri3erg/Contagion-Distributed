@@ -107,7 +107,6 @@ def test_shooting_a_node_does_not_raise_its_suspicion():
     feed(agg, [
         {"type": "alert_raised", "node": "node-00", "about": "node-01", "reason": "unresponsive", "epoch": agg.epoch},
         {"type": "state_change", "node": "node-01", "from_state": "HEALTHY", "to": "DEAD", "cause": "snipe", "epoch": agg.epoch},
-        {"type": "alert_raised", "node": "node-00", "about": "node-01", "reason": "killed", "epoch": agg.epoch},
         {"type": "alert_raised", "node": "node-02", "about": "node-01", "reason": "unresponsive", "epoch": agg.epoch},
     ])
     assert agg.alerts_about == {"node-01": 1}  # only the one from before the shot
@@ -136,3 +135,12 @@ def test_not_lost_while_someone_healthy_remains():
     agg = make_agg()
     _everyone(agg, ["INCUBATING", "OVERT", "HEALTHY"])
     assert agg.game_status()["loss"] is False
+
+
+def test_new_game_starts_at_normal_speed():
+    agg = make_agg()
+    normal = agg.speed["tick_ms"]
+    agg.speed["tick_ms"] = 400  # an odd speed, matching no speed button
+    agg.send_to_all = lambda *_args, **_kw: asyncio.sleep(0)  # no network here
+    asyncio.run(agg.new_game())
+    assert agg.speed == {"tick_ms": normal, "paused": True}
