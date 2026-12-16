@@ -137,9 +137,6 @@ function setMood(face, mood) {
     eye(-0.35);
     eye(0.35);
     line(`M ${p(-0.35, 0.2)} Q ${p(0, 0.55)} ${p(0.35, 0.2)}`);
-    if (mood === "cured") {
-      line(`M ${p(0.45, 0.05)} L ${p(0.75, 0.35)} M ${p(0.75, 0.05)} L ${p(0.45, 0.35)}`, "line bandage");
-    }
   }
 }
 
@@ -148,8 +145,8 @@ function setMood(face, mood) {
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 const QUIPS = {
-  // raised after a few bad heartbeats in a row -- which can just be bad
-  // luck on the network, so the lines are suspicion, not facts
+  // raised after a bad heartbeat -- which can just be bad luck on the
+  // network, so the lines are suspicion, not facts
   unresponsive: [
     "Something's off with {who}.", "{who} is acting weird.", "Keep an eye on {who}.",
     "{who} seems... different today.", "I don't like {who}'s vibe.", "Did {who} just cough?",

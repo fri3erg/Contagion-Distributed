@@ -8,19 +8,16 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Stencil+One&family=IBM+Plex+Mono:wght@400;600;700&family=Special+Elite&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="player-view">
   <div id="app">
     <div class="hazard-stripes"></div>
     <header>
-      <h1>CONTAGION PROTOCOL <small id="view-name">debug view</small></h1>
-      <div id="state-counts" class="debug-only"></div>
+      <h1>CONTAGION PROTOCOL <small id="view-name">player view</small></h1>
       <div id="status-bar">
-        <label class="view-toggle" title="Show only what a player could actually know">
-          <input type="checkbox" id="opt-player-view" /> player view
+        <label class="view-toggle" title="Also show the secretly infected nodes, and details of the node you click">
+          <input type="checkbox" id="opt-admin" /> admin view
         </label>
-        <span class="debug-only" title="nodes that have noticed the outbreak (only they start cure runs)">Aware <b id="stat-aware">-</b></span>
         <span>Runs <b id="stat-runs">-</b></span>
-        <a href="/debug/events" id="download-log" class="debug-only" title="Full event log of this run as JSON">download log</a>
         <span id="ws-indicator">connecting…</span>
       </div>
     </header>
@@ -35,7 +32,7 @@
 
     <main id="graph">
       <svg id="graph-svg"></svg>
-      <div id="toolbar" class="player-only">
+      <div id="toolbar">
         <div class="tb-group">
           <button id="pv-pause">▶ start</button>
           <span class="speed-group">
@@ -74,7 +71,7 @@
       </div>
       <div id="start-overlay" hidden>
         <div class="start-card">
-          <h2>OUTBREAK DRILL</h2>
+          <h2>OUTBREAK</h2>
           <p class="muted" id="start-info"></p>
           <div class="start-trust">
             <label for="start-trust-slider">Trust</label>
@@ -101,99 +98,29 @@
           <button id="btn-start">▶ Start game</button>
         </div>
       </div>
-      <div id="graph-toolbar" class="debug-only">
-        <label><input type="checkbox" id="opt-chain" checked /> infection chain</label>
-        <label><input type="checkbox" id="opt-traffic" checked /> animate traffic</label>
-        <label><input type="checkbox" id="opt-tiers" checked /> edge tiers</label>
-      </div>
       <div id="graph-legend">
-        <span><i class="dot HEALTHY"></i><span class="debug-only">healthy</span><span class="player-only">looks healthy</span></span>
-        <span class="debug-only"><i class="dot INCUBATING"></i>incubating</span>
+        <span><i class="dot HEALTHY"></i><span class="admin-only">healthy</span><span class="not-admin">looks healthy</span></span>
+        <span class="admin-only"><i class="dot INCUBATING"></i>secretly infected</span>
         <span><i class="dot OVERT"></i>zombie</span>
         <span><i class="dot CURED"></i>cured</span>
         <span><i class="dot DEAD"></i>dead</span>
-        <span class="sep debug-only"></span>
-        <span class="debug-only"><i class="ln tcp"></i>TCP tier</span>
-        <span class="debug-only"><i class="ln udp"></i>UDP tier</span>
-        <span class="debug-only"><i class="ln infect"></i>infected</span>
         <span class="sep"></span>
         <span class="muted">evidence: ✗ cure couriers lost at the node · ! suspicion (alerts raised about it)</span>
       </div>
     </main>
 
+    <section id="admin-panel" class="admin-only">
+      <div id="inspector"><p class="muted">Click a node on the map to see its details.</p></div>
+    </section>
+
     <section id="log-panel">
-      <button id="bulletin-pin" class="player-only" title="Drag up or down to resize the bulletin" aria-label="Resize bulletin"></button>
+      <button id="bulletin-pin" title="Drag up or down to resize the bulletin" aria-label="Resize bulletin"></button>
       <div id="log-toolbar">
-        <b><span class="debug-only">Event log</span><span class="player-only">BULLETIN</span></b>
-        <span class="bulletin-stamp player-only">CONTAINMENT ZONE</span>
-        <span id="log-filters" class="debug-only"></span>
-        <label class="debug-only"><input type="checkbox" id="log-selected-only" /> selected node only</label>
-        <button class="debug-only" id="log-pause">pause</button>
-        <button class="debug-only" id="log-clear">clear</button>
-        <span id="log-count" class="muted debug-only"></span>
+        <b>BULLETIN</b>
+        <span class="bulletin-stamp">CONTAINMENT ZONE</span>
       </div>
       <div id="log"></div>
     </section>
-
-    <aside id="sidebar">
-      <div class="panel-section">
-        <h2>Controls</h2>
-        <div class="speed-row">
-          <button id="btn-pause">▶ start</button>
-          <span class="speed-group">
-            <button data-mult="0.5">0.5×</button>
-            <button data-mult="1">1×</button>
-            <button data-mult="2">2×</button>
-            <button data-mult="4">4×</button>
-          </span>
-          <button id="btn-restart" class="danger" title="Throw this game away and set up a new one">↻ restart</button>
-        </div>
-        <div class="speed-info muted"><span id="speed-label"></span> <span id="speed-state"></span></div>
-        <div class="slider-row">
-          <span class="lbl">Trust threshold</span>
-          <input type="range" id="trust-slider" min="0" max="1" step="0.05" value="0.5" />
-          <span id="trust-value">0.50</span>
-        </div>
-        <div id="budgets">
-          <span>Snipes left <b id="snipe-budget">-</b></span>
-          <span>Cures left <b id="cure-budget">-</b></span>
-          <span>Alive <b id="stat-alive">-</b>/<b id="stat-total">-</b></span>
-        </div>
-      </div>
-
-      <div class="panel-section" id="cure-panel">
-        <div class="cure-head">
-          <h2>Cure research</h2>
-          <span id="cure-state" class="muted"></span>
-        </div>
-        <div class="cure-track"><div class="cure-fill" id="cure-fill"></div><span id="cure-text">0%</span></div>
-      </div>
-
-      <div class="panel-section">
-        <h2>Nodes</h2>
-        <div id="node-table-wrap">
-          <table id="node-table">
-            <thead>
-              <tr>
-                <th>node</th><th>state</th>
-                <th class="debug-only" title="knows about the outbreak, so it starts cure runs">aware</th>
-                <th>tick</th>
-                <th class="debug-only" title="ticks until incubation ends">overt in</th>
-                <th class="debug-only" title="infected by">by</th>
-                <th title="cure runs that died at this node">✗</th>
-                <th title="alerts raised about this node">!</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="panel-section grow">
-        <h2>Selected node</h2>
-        <div id="inspector"><p class="muted">Click a node in the graph or table.</p></div>
-      </div>
-    </aside>
   </div>
 
   <div id="end-screen" hidden>

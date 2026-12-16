@@ -1,42 +1,19 @@
-// Contagion Protocol dashboard -- debug view.
+// Contagion Protocol dashboard.
 //
 // Pure observer + command sender: it renders whatever the aggregator's
 // observability stream says and sends control-plane commands through the
-// aggregator's proxy. It never computes game logic. This view shows the
-// true state of every node (including covert infections) on purpose: it
-// is meant for testing and for following what the protocol is doing.
+// aggregator's proxy. It never computes game logic. It shows the game as a
+// player sees it; the admin view adds the secretly infected nodes and the
+// details of a clicked node.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const W = 1000, H = 640;
+let W = 1000;                // canvas width: follows the map panel's shape (fitCanvas)
+const H = 640;
 const R = 22;                 // node radius
-const MAX_EVENTS = 5000;      // kept in memory for re-filtering
+const MAX_EVENTS = 5000;      // kept in memory to rebuild the bulletin
 const BASE_TICK_MS = 5000;    // "1×" speed
-const MAX_ROWS = 600;         // rendered in the log
+const MAX_ROWS = 600;         // rendered in the bulletin
 const STALE_S = 4;            // node_status older than this = node looks stuck
-
-const CATEGORIES = {
-  state:      { label: "state",        color: "var(--accent)",   on: true },
-  infection:  { label: "infection",    color: "var(--overt)",    on: true },
-  cure:       { label: "cure results", color: "var(--cure)",     on: true },
-  hops:       { label: "cure hops",    color: "var(--cure)",     on: false },
-  heartbeat:  { label: "heartbeat",    color: "#ff8c42",         on: true },
-  alerts:     { label: "alerts",       color: "var(--alert)",    on: true },
-  alertrelay: { label: "alert relays", color: "var(--alert)",    on: false },
-  trust:      { label: "trust/tiers",  color: "#a371f7",         on: true },
-  control:    { label: "player",       color: "#fff",            on: true },
-};
-
-const EVENT_CATEGORY = {
-  state_change: "state",
-  exposure: "infection", exposure_sent: "infection",
-  cure_run_result: "cure", cure_run_started: "hops", cure_run_hop: "hops",
-  heartbeat_anomaly: "heartbeat", heartbeat_misbehave: "heartbeat",
-  neighbor_down: "alerts", neighbor_up: "alerts",
-  alert_raised: "alerts", alert_seen: "alertrelay",
-  tier_change: "trust", trust_threshold_set: "trust",
-  player_action: "control", speed_set: "control",
-  outbreak_detected: "cure",
-};
 
 const state = {
   topology: null,
@@ -48,10 +25,10 @@ const state = {
   positions: {},
   selected: null,
   events: [],
-  paused: false,
-  filters: Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, v.on])),
   dirty: false,
-  playerView: false,
+  // the admin view adds only the secretly infected nodes and a details
+  // panel for a clicked node; everything else is the player's view
+  admin: false,
   // one-shot pop-ups already shown in this game
   shown: {},
   alertCounts: {},  // alerts seen per node this game, for the headlines
@@ -62,15 +39,10 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const els = {
   svg: $("graph-svg"), graph: $("graph"),
-  stateCounts: $("state-counts"), statRuns: $("stat-runs"),
-  statAware: $("stat-aware"),
-  statAlive: $("stat-alive"), statTotal: $("stat-total"),
+  statRuns: $("stat-runs"),
   ws: $("ws-indicator"), banner: $("banner"),
-  cureFill: $("cure-fill"), cureText: $("cure-text"), cureState: $("cure-state"),
-  snipeBudget: $("snipe-budget"), cureBudget: $("cure-budget"),
-  trustSlider: $("trust-slider"), trustValue: $("trust-value"),
   startTrustSlider: $("start-trust-slider"), startTrustValue: $("start-trust-value"),
-  optPlayerView: $("opt-player-view"), viewName: $("view-name"),
+  optAdmin: $("opt-admin"), viewName: $("view-name"),
   toasts: $("toasts"),
   pvPause: $("pv-pause"), pvRestart: $("pv-restart"), pvTrust: $("pv-trust"), pvTrustValue: $("pv-trust-value"),
   toolSnipe: $("tool-snipe"), toolSnipeLabel: $("tool-snipe-label"),
@@ -80,15 +52,11 @@ const els = {
   endChart: $("end-chart"), endReveal: $("end-reveal"),
   strip: { cure: $("strip-cure"), cureFill: $("strip-cure-fill"), tick: $("strip-tick") },
   startTrustExplain: $("start-trust-explain"),
-  btnPause: $("btn-pause"), btnRestart: $("btn-restart"), btnStart: $("btn-start"),
+  btnStart: $("btn-start"),
   speedButtons: document.querySelectorAll(".speed-group button"),
-  speedLabel: $("speed-label"), speedState: $("speed-state"),
   startOverlay: $("start-overlay"), startInfo: $("start-info"),
-  tableBody: document.querySelector("#node-table tbody"),
   inspector: $("inspector"),
-  log: $("log"), logFilters: $("log-filters"), logCount: $("log-count"),
-  logSelectedOnly: $("log-selected-only"), logPause: $("log-pause"), logClear: $("log-clear"),
-  optChain: $("opt-chain"), optTraffic: $("opt-traffic"), optTiers: $("opt-tiers"),
+  log: $("log"),
 };
 
 // everything that ends up in innerHTML goes through esc(): event fields come
@@ -98,26 +66,89 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
 const short = (id) => esc(id ? String(id).replace("node-", "") : "?");
 const tag = (s) => `<span class="tag ${esc(s)}">${esc(s)}</span>`;
 const nodeState = (id) => state.nodeStates[id]?.state || "HEALTHY";
-// What the current view may show: in player view a hidden infection looks
+// What the current view may show: to a player a hidden infection looks
 // exactly like a healthy node (zombies, cured and dead are visible to all).
 const shownState = (id) => {
   const s = nodeState(id);
-  return state.playerView && s === "INCUBATING" ? "HEALTHY" : s;
+  return !state.admin && s === "INCUBATING" ? "HEALTHY" : s;
 };
-const isPZ = (id) => !state.playerView && id === state.topology?.patient_zero;
+const isPZ = (id) => state.admin && id === state.topology?.patient_zero;
 
 // -- layout (force-directed, computed once per topology) ------------------
 
+// Give the canvas the shape of the map panel, so a wide screen gets a wide
+// network instead of a tall one with empty bands at the sides. Also measure,
+// in canvas units, how far the floating bulletin reaches into the map.
+function fitCanvas() {
+  const r = els.graph.getBoundingClientRect();
+  if (r.width < 50 || r.height < 50) return;
+  W = Math.round(Math.min(2400, Math.max(900, H * r.width / r.height)));
+  const b = els.logPanel.getBoundingClientRect();
+  state.bulletinPad = b.width > 0 ? (b.right - r.left) * (W / r.width) + 20 : null;
+}
+
 function layout(topology) {
   const ids = topology.nodes.map((n) => n.id);
-  const n = ids.length;
   const idx = Object.fromEntries(ids.map((id, i) => [id, i]));
-  const arr = ids.map((_, i) => {
-    const a = (2 * Math.PI * i) / n;
-    return { x: W / 2 + 250 * Math.cos(a), y: H / 2 + 250 * Math.sin(a), vx: 0, vy: 0 };
-  });
   const edges = topology.edges.map(([a, b]) => [idx[a], idx[b]]);
+  // the bulletin floats over the bottom-left corner, so the network keeps
+  // to the right of it
+  const padX = 70, padLeft = state.bulletinPad ?? 380, padTop = 90, padBottom = 80;
+  const box = { left: padLeft, right: W - padX, top: padTop, bottom: H - padBottom };
 
+  // The game's map is drawn by hand: each node has its place (x, y from 0
+  // to 1). Only a topology without positions (a generated one, e.g. for the
+  // analysis runs) gets a computed layout.
+  if (topology.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))) {
+    const pos = {};
+    for (const n of topology.nodes) {
+      pos[n.id] = { x: box.left + n.x * (box.right - box.left), y: box.top + n.y * (box.bottom - box.top) };
+    }
+    return pos;
+  }
+
+  // A force layout lands in a different arrangement depending on where it
+  // starts, and some arrangements tangle the links in the middle. Try a few
+  // starts (seeded, so the map is the same on every reload; 64 take about
+  // 0.1 s for 25 nodes) and keep the one
+  // whose links cross least and run through other nodes least.
+  let best = null;
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const pts = forceLayout(ids.length, edges, attempt);
+    fitToBox(pts, box);
+    for (let round = 0; round < 4; round++) {
+      spreadOut(pts, box);
+      if (!pushOffLinks(pts, edges, box)) break;
+    }
+    const score = linkScore(pts, edges);
+    if (!best || score < best.score) best = { pts, score };
+  }
+  const pos = {};
+  ids.forEach((id, i) => { pos[id] = { x: best.pts[i].x, y: best.pts[i].y }; });
+  return pos;
+}
+
+function seededRandom(seed) {
+  let t = seed * 0x9e3779b9 + 0x6d2b79f5;
+  return () => {
+    t = (t + 0x6d2b79f5) | 0;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Repulsion between all nodes, springs along links, a weak pull to the
+// centre. Attempt 0 starts from a ring, the others from random spots.
+function forceLayout(n, edges, attempt) {
+  const rnd = seededRandom(attempt + 1);
+  const arr = Array.from({ length: n }, (_, i) => {
+    if (attempt === 0) {
+      const a = (2 * Math.PI * i) / n;
+      return { x: W / 2 + 250 * Math.cos(a), y: H / 2 + 250 * Math.sin(a), vx: 0, vy: 0 };
+    }
+    return { x: W / 2 + (rnd() - 0.5) * 600, y: H / 2 + (rnd() - 0.5) * 600, vx: 0, vy: 0 };
+  });
   for (let iter = 0; iter < 300; iter++) {
     for (let i = 0; i < n; i++) {
       let fx = 0, fy = 0;
@@ -139,26 +170,115 @@ function layout(topology) {
     }
     arr.forEach((p) => { p.x += p.vx; p.y += p.vy; });
   }
+  return arr;
+}
 
-  const xs = arr.map((p) => p.x), ys = arr.map((p) => p.y);
+function fitToBox(pts, box) {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  // in player view the bulletin floats over the bottom-left corner, so the
-  // network keeps to the right of it
-  const padX = 70, padLeft = state.playerView ? 380 : padX, padTop = 90, padBottom = 80;
-  const pos = {};
-  ids.forEach((id, i) => {
-    pos[id] = {
-      x: ((arr[i].x - minX) / Math.max(maxX - minX, 1)) * (W - padLeft - padX) + padLeft,
-      y: ((arr[i].y - minY) / Math.max(maxY - minY, 1)) * (H - padTop - padBottom) + padTop,
-    };
-  });
-  return pos;
+  for (const p of pts) {
+    p.x = ((p.x - minX) / Math.max(maxX - minX, 1)) * (box.right - box.left) + box.left;
+    p.y = ((p.y - minY) / Math.max(maxY - minY, 1)) * (box.bottom - box.top) + box.top;
+  }
+}
+
+// Distance from point p to the segment a-b.
+function segmentDistance(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
+}
+
+const LINK_CLEARANCE = R + 12;
+
+// A link drawn through a node it doesn't belong to looks like it connects
+// to that node. Slide such nodes sideways off the link.
+function pushOffLinks(pts, edges, box) {
+  let moved = false;
+  for (const [a, b] of edges) {
+    const A = pts[a], B = pts[b];
+    for (let i = 0; i < pts.length; i++) {
+      if (i === a || i === b) continue;
+      const p = pts[i], { d, t } = segmentDistance(p, A, B);
+      if (d >= LINK_CLEARANCE || t <= 0 || t >= 1) continue;
+      moved = true;
+      // perpendicular to the link, on whichever side the node already is
+      let nx = -(B.y - A.y), ny = B.x - A.x;
+      const nl = Math.hypot(nx, ny) || 1;
+      nx /= nl; ny /= nl;
+      if ((p.x - A.x) * nx + (p.y - A.y) * ny < 0) { nx = -nx; ny = -ny; }
+      const push = LINK_CLEARANCE - d + 2;
+      p.x = Math.min(box.right, Math.max(box.left, p.x + nx * push));
+      p.y = Math.min(box.bottom, Math.max(box.top, p.y + ny * push));
+    }
+  }
+  return moved;
+}
+
+function linksCross(a, b, c, d) {
+  const side = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+}
+
+// Lower is cleaner: crossings, plus links through other nodes (worse),
+// plus overlapping nodes (worst).
+function linkScore(pts, edges) {
+  let score = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const [a, b] = edges[i];
+    for (let j = i + 1; j < edges.length; j++) {
+      const [c, d] = edges[j];
+      if (a === c || a === d || b === c || b === d) continue;
+      if (linksCross(pts[a], pts[b], pts[c], pts[d])) score += 1;
+    }
+    for (let k = 0; k < pts.length; k++) {
+      if (k !== a && k !== b && segmentDistance(pts[k], pts[a], pts[b]).d < LINK_CLEARANCE) score += 4;
+    }
+  }
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      if (Math.abs(pts[i].x - pts[j].x) < 2 * R + 24 && Math.abs(pts[i].y - pts[j].y) < 2 * R + 36) score += 10;
+    }
+  }
+  return score;
+}
+
+// Fitting the force layout into the box can squeeze nodes together, more so
+// the bigger the network. Push apart any two nodes whose footprints (the dot
+// plus the two text lines under it) overlap, keeping everyone inside the box.
+function spreadOut(points, box) {
+  const gapX = 2 * R + 24, gapY = 2 * R + 36;
+  for (let iter = 0; iter < 400; iter++) {
+    let moved = false;
+    for (let i = 0; i < points.length; i++) {
+      for (let j = i + 1; j < points.length; j++) {
+        const a = points[i], b = points[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const overlapX = gapX - Math.abs(dx), overlapY = gapY - Math.abs(dy);
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        moved = true;
+        // separate along the axis that needs the smaller push
+        if (overlapX / gapX < overlapY / gapY) {
+          const s = (dx >= 0 ? 1 : -1) * overlapX / 2;
+          a.x -= s; b.x += s;
+        } else {
+          const s = (dy >= 0 ? 1 : -1) * overlapY / 2;
+          a.y -= s; b.y += s;
+        }
+      }
+    }
+    for (const p of points) {
+      p.x = Math.min(box.right, Math.max(box.left, p.x));
+      p.y = Math.min(box.bottom, Math.max(box.top, p.y));
+    }
+    if (!moved) break;
+  }
 }
 
 // -- graph ------------------------------------------------------------------
 
 const layers = {};
-const nodeEls = {};   // id -> {circle, sub, badges, ring}
+const nodeEls = {};   // id -> {circle, sub, badges, title, face}
 const halfEls = {};   // "a|b" -> line from a towards the midpoint with b
 
 function svgEl(name, attrs, parent) {
@@ -172,32 +292,30 @@ function renderGraph() {
   const svg = els.svg;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = "";
-  const defs = svgEl("defs", {}, svg);
-  const marker = svgEl("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5,
-    markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
-  svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#f85149" }, marker);
+  for (const name of ["edges", "paths", "fx", "nodes", "bubbles"]) layers[name] = svgEl("g", {}, svg);
 
-  for (const name of ["edges", "chain", "paths", "fx", "nodes", "bubbles"]) layers[name] = svgEl("g", {}, svg);
-
-  for (const [a, b] of state.topology.edges) {
+  // Long links (the network's shortcuts) cross the map, often through the
+  // middle: draw them fainter so the local links around each node read first.
+  const linkLen = ([a, b]) => Math.hypot(state.positions[a].x - state.positions[b].x, state.positions[a].y - state.positions[b].y);
+  const lens = state.topology.edges.map(linkLen).sort((x, y) => x - y);
+  const longLink = 1.5 * (lens[lens.length >> 1] || 0);
+  for (const edge of state.topology.edges) {
+    const [a, b] = edge;
     const pa = state.positions[a], pb = state.positions[b];
     const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
-    halfEls[`${a}|${b}`] = svgEl("line", { class: "half unknown", x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
-    halfEls[`${b}|${a}`] = svgEl("line", { class: "half unknown", x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
+    const long = linkLen(edge) > longLink ? " long" : "";
+    halfEls[`${a}|${b}`] = svgEl("line", { class: `half unknown${long}`, x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
+    halfEls[`${b}|${a}`] = svgEl("line", { class: `half unknown${long}`, x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
   }
 
   for (const node of state.topology.nodes) {
     const id = node.id, p = state.positions[id];
     const g = svgEl("g", {}, layers.nodes);
-    let ring = null;
-    if (id === state.topology.patient_zero) {
-      ring = svgEl("circle", { class: "pz-ring debug-only", cx: p.x, cy: p.y, r: R + 5 }, g);
-    }
     const circle = svgEl("circle", { cx: p.x, cy: p.y, r: R, class: "node-dot" }, g);
     circle.dataset.id = id;
     circle.addEventListener("click", () => {
-      // in player view there's nothing to inspect: the node just talks back
-      if (!state.playerView) return selectNode(id);
+      // the node talks back; in the admin view its details open below too
+      if (state.admin) selectNode(id);
       const s = shownState(id);
       if (s !== "DEAD") say(id, quipText(s === "OVERT" ? "zombieIdle" : "poked"), { urgent: true });
     });
@@ -207,10 +325,9 @@ function renderGraph() {
     const sub = svgEl("text", { class: "node-sub", x: p.x, y: p.y + R + 28 }, g);
     const badges = svgEl("text", { class: "node-badges", x: p.x + R + 4, y: p.y - R + 2 }, g);
     const title = svgEl("title", {}, circle);
-    nodeEls[id] = { circle, sub, badges, ring, title, face };
+    nodeEls[id] = { circle, sub, badges, title, face };
   }
   for (const node of state.topology.nodes) updateNode(node.id);
-  renderChain();
 }
 
 function updateNode(id) {
@@ -221,7 +338,7 @@ function updateNode(id) {
   const stale = st && (Date.now() / 1000 - st.ts) > STALE_S;
   // keep the aim highlight through the regular redraws
   const aimed = aim && aim.target === id ? ` target${aim.action === "cure" ? " cure-target" : ""}` : "";
-  const selected = state.selected === id && !state.playerView ? " selected" : "";
+  const selected = state.selected === id && state.admin ? " selected" : "";
   ne.circle.setAttribute("class", `node-dot ${s}${selected}${stale ? " stale" : ""}${aimed}`);
 
   setMood(ne.face, s === "OVERT" ? "zombie" : s === "DEAD" ? "dead" : s === "CURED" ? "cured"
@@ -230,7 +347,7 @@ function updateNode(id) {
   let sub = s === "OVERT" ? "zombie" : s.toLowerCase();
   if (s === "INCUBATING" && st?.hunting) sub += " · hunting!";
   else if (s === "INCUBATING" && st?.ticks_to_overt != null) sub += ` · overt in ${st.ticks_to_overt}t`;
-  if (stale && !state.playerView) sub += " · no status!";
+  if (stale && state.admin) sub += " · no status!";
   ne.sub.textContent = sub;
 
   const d = state.debug;
@@ -245,33 +362,14 @@ function updateNode(id) {
     for (const [nb, tier] of Object.entries(st.tiers)) {
       const half = halfEls[`${id}|${nb}`];
       if (!half) continue;
-      half.setAttribute("class", `half ${s === "DEAD" ? "unknown" : tier}`);
+      half.classList.remove("unknown", "tcp", "udp");
+      half.classList.add(s === "DEAD" ? "unknown" : tier);
       half.style.strokeOpacity = 0.35 + 0.65 * (st.trust?.[nb] ?? 0);
     }
   }
 }
 
-function renderChain() {
-  if (!layers.chain) return;
-  layers.chain.innerHTML = "";
-  if (state.playerView) return;
-  for (const [victim, info] of Object.entries(state.debug.infected_by)) {
-    if (!info.by) continue;
-    const a = state.positions[info.by], b = state.positions[victim];
-    if (!a || !b) continue;
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.max(Math.hypot(dx, dy), 1);
-    // slight curve so the arrow doesn't sit exactly on top of the edge
-    const mx = (a.x + b.x) / 2 - (dy / d) * 18, my = (a.y + b.y) / 2 + (dx / d) * 18;
-    const sx = a.x + (dx / d) * (R + 2), sy = a.y + (dy / d) * (R + 2);
-    const ex = b.x - (dx / d) * (R + 4), ey = b.y - (dy / d) * (R + 4);
-    const path = svgEl("path", { class: "infect-arrow", d: `M ${sx} ${sy} Q ${mx} ${my} ${ex} ${ey}`,
-      "marker-end": "url(#arrow)" }, layers.chain);
-    svgEl("title", {}, path).textContent = `${info.by} infected ${victim} via ${info.tier} at its tick ${info.tick}`;
-  }
-}
-
 function pulseNode(id) {
-  if (!els.optTraffic.checked) return;
   const p = state.positions[id];
   if (!p) return;
   const c = svgEl("circle", { class: "pulse", cx: p.x, cy: p.y, r: R }, layers.fx);
@@ -291,39 +389,8 @@ function selectNode(id) {
   state.selected = prev === id ? null : id;
   if (prev) updateNode(prev);
   if (state.selected) updateNode(state.selected);
-  renderTable();
   renderInspector();
-  if (els.logSelectedOnly.checked) rebuildLog();
 }
-
-// -- node table ---------------------------------------------------------------
-
-function renderTable() {
-  if (!state.topology) return;
-  const d = state.debug;
-  const rows = state.topology.nodes.map(({ id }) => {
-    const s = shownState(id), st = state.status[id] || {};
-    const by = d.infected_by[id];
-    const byText = by ? (by.by ? short(by.by) : by.cause === "patient_zero" ? "P0" : "?") : "";
-    return `<tr data-id="${id}" class="${state.selected === id ? "selected" : ""}">
-      <td><b>${short(id)}</b> ${esc(nodeName(id))}${isPZ(id) ? " <span class='muted'>P0</span>" : ""}</td>
-      <td>${tag(s)}</td>
-      <td class="debug-only">${st.outbreak_known ? "✓" : ""}</td>
-      <td>${esc(st.tick ?? "-")}</td>
-      <td class="debug-only">${s !== "INCUBATING" || st.ticks_to_overt == null ? ""
-        : st.ticks_to_overt <= 0 && st.waiting_for_victim ? "waiting" : esc(st.ticks_to_overt)}</td>
-      <td class="debug-only">${byText}</td>
-      <td>${d.death_points[id] || ""}</td>
-      <td>${d.alerts_about[id] || ""}</td>
-    </tr>`;
-  });
-  els.tableBody.innerHTML = rows.join("");
-}
-
-els.tableBody.addEventListener("click", (e) => {
-  const tr = e.target.closest("tr");
-  if (tr) selectNode(tr.dataset.id);
-});
 
 // -- inspector ----------------------------------------------------------------
 
@@ -334,7 +401,7 @@ function row(label, value) {
 function renderInspector() {
   const id = state.selected;
   if (!id) {
-    els.inspector.innerHTML = `<p class="muted">Click a node in the graph or table.</p>`;
+    els.inspector.innerHTML = `<p class="muted">Click a node on the map to see its details.</p>`;
     return;
   }
   const s = nodeState(id);
@@ -342,7 +409,6 @@ function renderInspector() {
   const d = state.debug;
   const age = st.ts ? Date.now() / 1000 - Number(st.ts) : null;
   const by = d.infected_by[id];
-  const g = state.gameStatus;
 
   let infection = "not infected";
   if (by) {
@@ -355,14 +421,10 @@ function renderInspector() {
     overt = `at tick ${esc(st.incubation_end_tick)} (in ${esc(st.ticks_to_overt)} ticks)`;
   } else if (s === "OVERT") overt = "already overt";
 
-  const pv = state.playerView;
   const neighborRows = (state.neighbors[id] || []).map((nb) => {
     const score = Number(st.trust?.[nb] ?? 0) || 0;
     const tier = st.tiers?.[nb] || "?";
     const thr = Number(st.threshold ?? 0.5) || 0;
-    if (pv) {
-      return `<tr><td><a href="#" data-select="${nb}">${short(nb)}</a></td><td>${tag(shownState(nb))}</td></tr>`;
-    }
     return `<tr>
       <td><a href="#" data-select="${nb}">${short(nb)}</a></td>
       <td>${tag(nodeState(nb))}</td>
@@ -375,32 +437,6 @@ function renderInspector() {
   const c = st.stats || {};
   const counter = (label, key) => row(label, esc(c[key] || 0));
 
-  const cureReady = (g.cure_progress || 0) >= 1;
-  const alive = s !== "DEAD" && !!g.started;
-  const actions = `
-    <div class="actions">
-      <button id="btn-snipe" ${alive && !g.over && !g.cooldown_left?.snipe && (g.snipe_remaining ?? 1) > 0 ? "" : "disabled"}>Snipe</button>
-      <button id="btn-cure" class="danger" ${alive && !g.over && cureReady && !g.cooldown_left?.cure && (g.cure_remaining ?? 1) > 0 ? "" : "disabled"}
-        title="${cureReady ? "" : "cure research not at 100% yet"}">Cure</button>
-    </div>
-    <div id="action-msg">${esc(state.actionMsg || "")}</div>`;
-
-  if (pv) {
-    // player view: only what someone watching the network could know
-    els.inspector.innerHTML = `
-      <div class="title">${esc(nodeName(id))} <span class="muted">${esc(id)}</span> ${tag(shownState(id))}</div>
-      <h3>Evidence against it</h3>
-      ${row("✗ cure runs lost here", d.death_points[id] || 0)}
-      ${row("! suspicion (alerts about it)", d.alerts_about[id] || 0)}
-      <p class="muted small">Healthy nodes lose the odd courier and miss the odd heartbeat too —
-        look for nodes that keep piling up evidence.</p>
-      <h3>Neighbors</h3>
-      <table><tbody>${neighborRows}</tbody></table>
-      ${actions}`;
-    bindInspector();
-    return;
-  }
-
   els.inspector.innerHTML = `
     <div class="title">${esc(nodeName(id))} <span class="muted">${esc(id)}</span> ${tag(s)} ${isPZ(id) ? "<span class='muted'>patient zero</span>" : ""}</div>
     ${row("local tick", esc(st.tick ?? "-"))}
@@ -410,7 +446,7 @@ function renderInspector() {
     ${row("turns overt", overt)}
     ${row("knows of outbreak", !st.outbreak_known ? "no — won't start cure runs yet"
       : st.outbreak_known.how === "always_on" ? "n/a (CURE_AFTER_OUTBREAK off)"
-      : `since tick ${esc(st.outbreak_known.tick)} (${st.outbreak_known.how === "alert" ? "alert from" : "bad heartbeat from"} ${short(st.outbreak_known.source)})`)}
+      : `since tick ${esc(st.outbreak_known.tick)} (garbled reply from ${short(st.outbreak_known.source)})`)}
     ${row("trust threshold", st.threshold != null ? Number(st.threshold).toFixed(2) : "-")}
     ${row("next cure run it starts", st.next_cure_run_tick != null ? `tick ${esc(st.next_cure_run_tick)}` : "-")}
     ${row("clock", st.tick_ms != null ? `${esc(st.tick_ms)} ms/tick${st.paused ? " · <b>paused</b>" : ""}` : "-")}
@@ -441,56 +477,31 @@ function renderInspector() {
       ${counter("alerts raised", "alerts_raised")}
       ${counter("alerts seen", "alerts_seen")}
     </div>
-    ${actions}
   `;
   bindInspector();
 }
 
 function bindInspector() {
-  $("btn-snipe").onclick = () => doAction("snipe");
-  $("btn-cure").onclick = () => doAction("cure");
   els.inspector.querySelectorAll("[data-select]").forEach((a) =>
     a.addEventListener("click", (e) => { e.preventDefault(); selectNode(a.dataset.select); }));
 }
 
-async function doAction(action, id = state.selected) {
+// the result comes back as events (pop-up, bulletin line, node state)
+async function doAction(action, id) {
   if (!id) return;
-  try {
-    const resp = await fetch(`/control/${id}/${action}`, { method: "POST" });
-    const body = await resp.json().catch(() => ({}));
-    state.actionMsg = resp.ok
-      ? `${action} ${id}: ${body.correct ? "correct" : "WRONG"} → ${body.state}`
-      : `${action} refused: ${body.error || resp.status}`;
-  } catch (err) {
-    state.actionMsg = `${action} failed: ${err}`;
-  }
-  renderInspector();
+  await fetch(`/control/${id}/${action}`, { method: "POST" }).catch(() => null);
 }
 
 // -- header / status ------------------------------------------------------------
 
 function renderStatus() {
   const g = state.gameStatus || {};
-  const counts = g.state_counts || {};
-  const chips = state.playerView
-    ? [["HEALTHY", "looks healthy", (counts.HEALTHY ?? 0) + (counts.INCUBATING ?? 0)],
-       ["OVERT", "zombies", counts.OVERT], ["CURED", "cured", counts.CURED], ["DEAD", "dead", counts.DEAD]]
-    : [["HEALTHY", "healthy", counts.HEALTHY], ["INCUBATING", "incubating", counts.INCUBATING],
-       ["OVERT", "zombies", counts.OVERT], ["CURED", "cured", counts.CURED], ["DEAD", "dead", counts.DEAD]];
-  els.stateCounts.innerHTML = chips
-    .map(([cls, label, n]) => `<span class="chip ${cls}">${label} ${n ?? 0}</span>`).join("");
-  const reported = Object.values(state.status);
-  els.statAware.textContent = `${reported.filter((st) => st.outbreak_known).length}/${g.total ?? "-"}`;
   renderCure(g);
   renderStrip(g);
   checkMilestones(g);
   els.statRuns.textContent = `${g.runs_started ?? 0} started · ${g.runs_completed ?? 0} ok · ${g.runs_failed ?? 0} failed`;
   els.statRuns.title = Object.entries(state.debug.run_outcomes || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
   renderSpeed();
-  els.statAlive.textContent = g.alive ?? "-";
-  els.statTotal.textContent = g.total ?? "-";
-  els.snipeBudget.textContent = g.snipe_remaining ?? "∞";
-  els.cureBudget.textContent = g.cure_remaining ?? "∞";
 
   // paused: a striped sign floating on the map, so nothing else moves
   els.pauseSign.hidden = !(g.started && g.speed?.paused && !g.over);
@@ -624,19 +635,8 @@ function eventPopup(ev) {
 function renderCure(g) {
   const progress = Math.min(1, g.cure_progress || 0);
   const pct = Math.round(progress * 100);
-  const done = Math.min(g.runs_completed ?? 0, g.runs_needed ?? 0);
   const ready = progress >= 1;
-  els.cureFill.style.width = pct + "%";
-  els.cureFill.classList.toggle("ready", ready);
-  els.cureText.textContent = `${pct}% · ${done}/${g.runs_needed ?? "?"} cure runs completed`;
-  let label;
-  if (!g.started) label = "not started";
-  else if (ready) label = `READY — cure unlocked (${g.cure_remaining ?? 0} left)`;
-  else if (!g.runs_started) label = "waiting for the outbreak to be noticed";
-  else label = "researching…";
-  els.cureState.textContent = label;
-  els.cureState.classList.toggle("ready", ready);
-  // player toolbar: each tool is its own loader -- the cure fills with the
+  // each tool is its own loader -- the cure fills with the
   // research, then both refill while they recharge after use
   const live = g.started && !g.over;
   // While recharging, the bar glides towards where it will be at the END of
@@ -662,80 +662,9 @@ function renderCure(g) {
   els.toolCureLabel.textContent = usable ? "CURE" : cureReload !== null ? "RECHARGING" : `CURE ${pct}%`;
 }
 
-// -- event log -----------------------------------------------------------------
+// -- bulletin -----------------------------------------------------------------
 
-function describe(ev) {
-  const n = `<b>${short(ev.node)}</b>`;
-  const b = (id) => `<b>${short(id)}</b>`;
-  switch (ev.type) {
-    case "state_change": {
-      if (state.playerView) {
-        // don't leak the hidden state the node came from
-        if (ev.to === "OVERT") return `${n} turned into a <b>ZOMBIE</b>`;
-        return `${n} → ${tag(ev.to)}${ev.cause === "snipe" ? " (sniped)" : ev.cause === "cure" ? " (cure applied)" : ""}`;
-      }
-      let why = esc(ev.cause || "");
-      if (ev.cause === "exposure") why = `infected by ${b(ev.by)} via ${esc(ev.tier)}, will turn overt at tick ${esc(ev.overt_at_tick)}`;
-      else if (ev.cause === "incubation_timer") why = "incubation timer ran out";
-      return `${n} ${ev.from_state ? tag(ev.from_state) + " → " : ""}${tag(ev.to)} <span>${why}</span>`;
-    }
-    case "exposure":
-      return ev.infected
-        ? `${n} <b>INFECTED</b> by ${b(ev.source)} over ${esc(ev.tier)}`
-        : `${n} got exposure from ${b(ev.source)} over ${esc(ev.tier)} — no effect (was ${tag(ev.state_before)})`;
-    case "exposure_sent":
-      return `${n} ${tag(ev.sender_state)} pushed infection at ${b(ev.to)} over ${esc(ev.tier)}`;
-    case "cure_run_started":
-      return `run <b>${esc(ev.run_id).slice(0, 6)}</b> started at ${n} → ${b(ev.next_hop)} (${esc(ev.tier)})`;
-    case "cure_run_hop":
-      return `run <b>${esc(ev.run_id).slice(0, 6)}</b> ${n} relayed → ${b(ev.next_hop)} (${esc(ev.tier)}, ${esc(ev.hops_remaining)} hops left)`;
-    case "cure_run_result": {
-      const path = (Array.isArray(ev.path) ? ev.path : []).map(short).join("→");
-      if (ev.success) return `run <b>${esc(ev.run_id).slice(0, 6)}</b> <span class="ok">COMPLETED</span> ${path}`;
-      if (ev.reason === "send_failed") return `run <b>${esc(ev.run_id).slice(0, 6)}</b> <span class="bad">LOST</span> in transit ${n} → ${b(ev.lost_towards)} (tcp send failed) ${path}`;
-      return `run <b>${esc(ev.run_id).slice(0, 6)}</b> <span class="bad">DIED</span> at ${b(ev.died_at)} (${esc(ev.reason)}) ${path}`;
-    }
-    case "heartbeat_anomaly":
-      return `${n} saw <b>${esc(ev.kind)}</b> heartbeat from ${b(ev.about)} (#${esc(ev.count)} from it)${ev.alerted ? " → raising alert" : ""}`;
-    case "neighbor_down":
-      if (ev.reason === "left") return `${n} got a goodbye from ${b(ev.neighbor)} (it was shot) — marks it <b>DOWN</b>`;
-      return `${n} considers ${b(ev.neighbor)} <b>DOWN</b> (${esc(ev.misses)} heartbeats in a row unanswered) — no more cure runs through it`;
-    case "neighbor_up":
-      return `${n} hears from ${b(ev.neighbor)} again — considers it <b>up</b>`;
-    case "heartbeat_misbehave":
-      return `${n} ${tag("OVERT")} ${esc(ev.behavior)} its heartbeat reply to ${b(ev.to)}${ev.delay_s ? ` (+${esc(ev.delay_s)}s)` : ""}`;
-    case "alert_raised":
-      return `${n} <b>ALERT</b> about ${b(ev.about)} (${esc(ev.reason)})`;
-    case "alert_seen":
-      return `${n} received alert about ${b(ev.about)} from ${b(ev.origin)}${ev.via ? ` via ${b(ev.via)}` : ""} (ttl ${esc(ev.ttl)})`;
-    case "tier_change":
-      return `${n} → ${b(ev.neighbor)} now <b>${esc(ev.tier).toUpperCase()}</b> (trust ${esc(ev.score)} vs threshold ${esc(ev.threshold)})`;
-    case "trust_threshold_set": {
-      const flipped = Object.entries(ev.flipped || {}).map(([k, v]) => `${short(k)}→${esc(v)}`).join(", ");
-      return `${n} threshold set to ${esc(ev.value)}${flipped ? ` (flipped: ${flipped})` : ""}`;
-    }
-    case "outbreak_detected":
-      if (ev.how === "neighbor_killed") return `${n} saw neighbor ${b(ev.source)} get shot → the outbreak is real, starts cure runs (first at tick ${esc(ev.first_run_at_tick)})`;
-      return ev.how === "alert"
-        ? `${n} learned of the outbreak from an alert by ${b(ev.source)} → starts cure runs (first at tick ${esc(ev.first_run_at_tick)})`
-        : `${n} <b>noticed the outbreak</b> itself (bad heartbeat from ${b(ev.source)}) → starts cure runs (first at tick ${esc(ev.first_run_at_tick)})`;
-    case "speed_set":
-      return `${n} clock set to ${esc(ev.tick_ms)} ms/tick${ev.paused ? " — <b>paused</b>" : ""}`;
-    case "player_action":
-      return `<b>${esc(ev.action).toUpperCase()}</b> on ${n}: <span class="${ev.correct ? "ok" : "bad"}">${ev.correct ? "correct" : "WRONG"}</span> (${state.playerView ? "" : tag(ev.prev_state || "?") + " → "}${tag(ev.new_state)})`;
-    default:
-      return `${n} ${esc(ev.type)}`;
-  }
-}
-
-function involves(ev, id) {
-  if (!id) return true;
-  return ev.node === id || ev.about === id || ev.to === id || ev.source === id || ev.by === id
-    || ev.neighbor === id || ev.next_hop === id || ev.died_at === id || ev.origin === id
-    || ev.lost_towards === id || (ev.path || []).includes(id);
-}
-
-// Player view: news-style headlines for the few things a player could know
+// News-style headlines for the few things a player could know
 // (what they did, what became visibly true, alerts and cure couriers).
 // null = not news; the event stays out of the feed.
 const who = (id) => `<b>${esc(nodeName(id))}</b> (${short(id)})`;
@@ -766,30 +695,20 @@ function headline(ev) {
   }
 }
 
-function visible(ev) {
-  if (state.playerView && headline(ev) === null) return false;
-  if (state.playerView) return !els.logSelectedOnly.checked || involves(ev, state.selected);
-  const cat = EVENT_CATEGORY[ev.type] || "state";
-  if (!state.filters[cat]) return false;
-  if (els.logSelectedOnly.checked && !involves(ev, state.selected)) return false;
-  return true;
-}
+const visible = (ev) => headline(ev) !== null;
 
 function makeRow(ev) {
   const div = document.createElement("div");
-  const cat = EVENT_CATEGORY[ev.type] || "state";
-  div.className = `log-row cat-${cat}`;
-  const t = new Date((ev.ts || Date.now() / 1000) * 1000);
-  const time = t.toLocaleTimeString([], { hour12: false }) + "." + String(t.getMilliseconds()).padStart(3, "0");
-  div.innerHTML = `<span class="ts">${time}</span><span class="tick">${state.playerView ? "Day " : "t"}${esc(ev.tick ?? "?")}</span>`
-    + `<span class="who">${esc(ev.node || "")}</span><span class="msg">${state.playerView ? headline(ev) : describe(ev)}</span>`;
+  // the player's own shots and cures stand out from the news
+  div.className = `log-row${ev.type === "player_action" ? " player-action" : ""}`;
+  div.innerHTML = `<span class="tick">Day ${esc(ev.tick ?? "?")}</span><span class="msg">${headline(ev)}</span>`;
   if (ev.path || ev.node) {
     div.classList.add("clickable");
-    div.title = ev.path ? "click: select node and show the run's path" : "click: select node";
+    div.title = ev.path ? "click: show the courier's path" : "";
     div.addEventListener("click", () => {
       if (ev.path) highlightPath(ev.path, ev.type === "cure_run_result" && !ev.success);
       const target = ev.died_at || ev.node;
-      if (target && target !== state.selected) selectNode(target);
+      if (state.admin && target && target !== state.selected) selectNode(target);
     });
   }
   return div;
@@ -805,7 +724,6 @@ function rebuildLog() {
     shown++;
   }
   els.log.appendChild(frag);
-  els.logCount.textContent = `${state.events.length} events`;
 }
 
 function pushEvent(ev) {
@@ -819,8 +737,7 @@ function pushEvent(ev) {
   }
   state.events.push(ev);
   if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS);
-  els.logCount.textContent = `${state.events.length} events${state.paused ? " (paused)" : ""}`;
-  if (state.paused || !visible(ev)) return;
+  if (!visible(ev)) return;
   els.log.prepend(makeRow(ev));
   while (els.log.children.length > MAX_ROWS) els.log.lastChild.remove();
 }
@@ -837,7 +754,7 @@ let packetLoop = null;
 function spawnPacket(from, to, kind) {
   // alerts come in floods and heartbeats are constant: leave room for the cure couriers
   const limit = kind === "alert" ? MAX_PACKETS - 20 : kind === "ping" ? MAX_PACKETS - 30 : MAX_PACKETS;
-  if (!els.optTraffic.checked || !layers.fx || packets.length >= limit) return;
+  if (!layers.fx || packets.length >= limit) return;
   const a = state.positions[from], b = state.positions[to];
   if (!a || !b) return;
   const el = svgEl("circle", { class: `packet ${kind}`, r: kind === "cure" ? 6 : kind === "ping" ? 2.5 : 4, cx: a.x, cy: a.y }, layers.fx);
@@ -906,15 +823,22 @@ function aliveNeighbor(id) {
   return nbs.length ? nbs[Math.floor(Math.random() * nbs.length)] : null;
 }
 
-// Only reacts to things a player could know, so player view leaks nothing.
+// Only reacts to things a player could know, so it gives nothing away.
 function eventQuip(ev) {
   switch (ev.type) {
     case "alert_raised": {
-      const kind = ["garbled", "killed"].includes(ev.reason) ? ev.reason : "unresponsive";
+      const kind = ev.reason === "garbled" ? "garbled" : "unresponsive";
       worry(ev.node);
-      say(ev.node, quipText(kind, ev.about), { urgent: kind === "killed" });
+      say(ev.node, quipText(kind, ev.about));
       break;
     }
+    case "neighbor_down":
+      // a neighbour said goodbye because it was shot: the player saw that too
+      if (ev.reason === "left") {
+        worry(ev.node);
+        say(ev.node, quipText("killed", ev.neighbor), { urgent: true });
+      }
+      break;
     case "state_change":
       if (ev.to === "OVERT") {
         const witness = aliveNeighbor(ev.node);
@@ -956,9 +880,6 @@ function idleChatter() {
 
 function animate(ev) {
   switch (ev.type) {
-    case "exposure":
-      if (ev.infected && !state.playerView) spawnPacket(ev.source, ev.node, "infect");
-      break;
     case "cure_run_started":
     case "cure_run_hop":
       spawnPacket(ev.node, ev.next_hop, "cure");
@@ -977,16 +898,6 @@ function animate(ev) {
   }
 }
 
-function buildFilters() {
-  els.logFilters.innerHTML = Object.entries(CATEGORIES).map(([k, v]) =>
-    `<label><input type="checkbox" data-cat="${k}" ${state.filters[k] ? "checked" : ""}/>`
-    + `<i style="background:${v.color}"></i>${v.label}</label>`).join("");
-  els.logFilters.querySelectorAll("input").forEach((cb) => cb.addEventListener("change", () => {
-    state.filters[cb.dataset.cat] = cb.checked;
-    rebuildLog();
-  }));
-}
-
 // -- websocket -------------------------------------------------------------------
 
 function applyDebug(debug) {
@@ -1001,11 +912,8 @@ function markDirty() {
   setTimeout(() => {
     state.dirty = false;
     renderStatus();
-    renderTable();
-    renderChain();
     if (state.topology) state.topology.nodes.forEach(({ id }) => updateNode(id));
-    // don't rebuild the inspector under the cursor while a button is being clicked
-    if (state.selected && !document.querySelector("#inspector .actions:hover")) renderInspector();
+    if (state.selected) renderInspector();
   }, 250);
 }
 
@@ -1031,13 +939,12 @@ function connect() {
       state.gameStatus = data.game_status;
       state.status = data.debug?.node_status || {};
       applyDebug(data.debug);
+      fitCanvas();
       state.positions = layout(data.topology);
       const anyStatus = Object.values(state.status)[0];
       if (anyStatus) {
-        els.trustSlider.value = anyStatus.threshold;
         els.pvTrust.value = 1 - anyStatus.threshold;
         els.pvTrustValue.textContent = (1 - anyStatus.threshold).toFixed(2);
-        els.trustValue.textContent = Number(anyStatus.threshold).toFixed(2);
       }
       state.events = [];
       state.alertCounts = {};
@@ -1085,23 +992,14 @@ function renderSpeed() {
   const g = state.gameStatus;
   const speed = g.speed;
   if (!speed) return;
-  els.btnPause.textContent = g.over ? "game over" : !g.started ? "▶ start" : speed.paused ? "▶ resume" : "⏸ pause";
-  els.btnPause.disabled = !!g.over;
-  els.pvPause.textContent = els.btnPause.textContent;
+  els.pvPause.textContent = g.over ? "game over" : !g.started ? "▶ start" : speed.paused ? "▶ resume" : "⏸ pause";
   els.pvPause.disabled = !!g.over;
-  els.speedLabel.title = `game ends at tick ${g.max_ticks ?? "?"}`;
-  els.btnPause.classList.toggle("on", speed.paused);
   els.speedButtons.forEach((b) =>
     b.classList.toggle("active", Math.round(BASE_TICK_MS / Number(b.dataset.mult)) === speed.tick_ms));
-  els.speedLabel.textContent = `1 tick = ${(speed.tick_ms / 1000).toFixed(2).replace(/\.?0+$/, "")} s`;
-  // nodes are told one by one; show if any of them disagrees with the request
-  const reported = Object.values(state.status);
-  const lagging = reported.filter((st) => st.tick_ms !== speed.tick_ms || st.paused !== speed.paused).length;
-  els.speedState.textContent = lagging ? `· ${lagging} node(s) not updated yet` : "";
 
   els.startOverlay.hidden = !!g.started;
   els.startInfo.textContent = `Game ${g.game ?? 1} is set up and waiting.`
-    + (state.playerView ? " One node is already secretly infected." : ` Patient zero: ${g.patient_zero || "?"}`);
+    + (state.admin ? ` Patient zero: ${g.patient_zero || "?"}` : " One node is already secretly infected.");
 }
 
 async function setThreshold(value) {
@@ -1109,8 +1007,6 @@ async function setThreshold(value) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ value }),
   });
-  els.trustSlider.value = value;
-  els.trustValue.textContent = Number(value).toFixed(2);
   // the player sees trust (high = trusting); the nodes get a threshold (its opposite)
   els.pvTrust.value = 1 - value;
   els.pvTrustValue.textContent = (1 - value).toFixed(2);
@@ -1137,12 +1033,11 @@ async function setSpeed(update) {
 
 async function restartGame() {
   if (!confirm("Throw away this game and start a new one?")) return;
-  state.actionMsg = "";
   await fetch("/control/restart", { method: "POST" });
   // the aggregator pushes a fresh snapshot over the websocket
 }
 
-els.btnPause.addEventListener("click", () =>
+els.pvPause.addEventListener("click", () =>
   state.gameStatus.started ? setSpeed({ paused: !state.gameStatus.speed?.paused }) : startGame());
 els.btnStart.addEventListener("click", startGame);
 // one line under the slider saying what the current choice means
@@ -1158,40 +1053,25 @@ function updateStartTrust() {
 }
 els.startTrustSlider.addEventListener("input", updateStartTrust);
 updateStartTrust();
-els.btnRestart.addEventListener("click", restartGame);
 els.speedButtons.forEach((b) => b.addEventListener("click", () =>
   setSpeed({ tick_ms: Math.round(BASE_TICK_MS / Number(b.dataset.mult)) })));
 
-els.trustSlider.addEventListener("input", () => {
-  els.trustValue.textContent = Number(els.trustSlider.value).toFixed(2);
+// Re-fit the map when the window changes shape (after the resizing stops).
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (state.topology) applyView(); }, 250);
 });
-els.trustSlider.addEventListener("change", () => setThreshold(Number(els.trustSlider.value)));
-
-els.logSelectedOnly.addEventListener("change", rebuildLog);
-els.logPause.addEventListener("click", () => {
-  state.paused = !state.paused;
-  els.logPause.textContent = state.paused ? "resume" : "pause";
-  els.logPause.classList.toggle("on", state.paused);
-  if (!state.paused) rebuildLog();
-});
-els.logClear.addEventListener("click", () => { state.events = []; rebuildLog(); });
-
-els.optChain.addEventListener("change", () => els.graph.classList.toggle("no-chain", !els.optChain.checked));
-els.optTiers.addEventListener("change", applyView);
 
 function applyView() {
-  state.playerView = els.optPlayerView.checked;
-  try { localStorage.setItem("playerView", state.playerView ? "1" : "0"); } catch (_) { /* private mode */ }
-  document.body.classList.toggle("player-view", state.playerView);
-  els.viewName.textContent = state.playerView ? "player view" : "debug view";
-  // per-link trust/tier is node-internal knowledge
-  // trusted links are the player's own lever, so they show in both views
-  els.graph.classList.toggle("no-tiers", !state.playerView && !els.optTiers.checked);
+  state.admin = els.optAdmin.checked;
+  if (!state.admin && state.selected) state.selected = null;
+  document.body.classList.toggle("admin", state.admin);
+  els.viewName.textContent = state.admin ? "admin view" : "player view";
   if (!state.topology) return;
+  fitCanvas();
   state.positions = layout(state.topology);
   renderGraph();
-  renderChain();
-  renderTable();
   renderInspector();
   renderStatus();
   rebuildLog();
@@ -1202,12 +1082,10 @@ window.addEventListener("hashchange", () => {
   if (state.neighbors[id] && state.selected !== id) selectNode(id);
 });
 
-try { els.optPlayerView.checked = localStorage.getItem("playerView") === "1"; } catch (_) { /* ignore */ }
-els.optPlayerView.addEventListener("change", applyView);
+els.optAdmin.addEventListener("change", applyView);
 
-// -- player toolbar ------------------------------------------------------------
+// -- toolbar ------------------------------------------------------------------
 
-els.pvPause.addEventListener("click", () => els.btnPause.click());
 els.pvRestart.addEventListener("click", restartGame);
 els.pvTrust.addEventListener("input", () => {
   els.pvTrustValue.textContent = Number(els.pvTrust.value).toFixed(2);
@@ -1325,7 +1203,5 @@ els.pin.addEventListener("pointerdown", (e) => {
   }, { once: true });
 });
 applyView();
-
-buildFilters();
 connect();
 setTimeout(idleChatter, 6000);
