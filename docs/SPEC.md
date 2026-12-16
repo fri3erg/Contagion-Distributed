@@ -8,7 +8,7 @@ This is a solo project for the "Distributed Systems" course (A.Y. 2025/2026, Uni
 
 ## 1. Elevator pitch
 
-Contagion Protocol is a zombie-outbreak game built as a real distributed system. About 30 independent node processes form a network. One node starts secretly infected. Infection spreads covertly through the network before becoming visible. The player watches a live dashboard and has two irreversible, risky actions available (snipe a suspected zombie, administer a cure to a suspected victim) plus one systemic lever (a global trust threshold). The player wins by ending with as many surviving nodes as possible, and loses outright if the whole network turns before a cure is ready.
+Contagion Protocol is a zombie-outbreak game built as a real distributed system. About 25 independent node processes form a network. One node starts secretly infected. Infection spreads covertly through the network before becoming visible. The player watches a live dashboard and has two irreversible, risky actions available (snipe a suspected zombie, administer a cure to a suspected victim) plus one systemic lever (a global trust threshold). The player wins by ending with as many surviving nodes as possible, and loses outright if the whole network turns before a cure is ready.
 
 ## 2. Node lifecycle
 
@@ -83,7 +83,7 @@ Three logical planes, all necessary to keep the game plane genuinely distributed
 - **aiohttp** (or plain `http.server`) for each node's small control-plane endpoint.
 - **A lightweight aggregator** (Flask or FastAPI + WebSocket, or aiohttp again) collecting observability events and serving them to the dashboard.
 - **Dashboard**: a single static HTML page with vanilla JS (or a small framework if preferred) using a graph-drawing library (e.g. vis-network or d3-force) fed over WebSocket. Keep this simple; it is not the graded core of the project.
-- **Docker Compose** to launch ~30 node containers, 1 aggregator, 1 dashboard (or serve the dashboard as a static file from the aggregator to avoid a 4th service).
+- **Docker Compose** to launch ~25 node containers, 1 aggregator, 1 dashboard (or serve the dashboard as a static file from the aggregator to avoid a 4th service).
 
 ## 11. Suggested repo structure
 
@@ -146,13 +146,13 @@ POST /control/set_trust_threshold {"value": 0.6}
 5. **Alerts**: suspicion broadcast as a third gossip message type.
 6. **Control + observability planes**: per-node HTTP control endpoint, event emission, aggregator service, minimal dashboard (graph + feed + cure bar + threshold slider + snipe/cure buttons).
 7. **Scoring & end conditions**: track alive count, detect full-outbreak loss, detect stable/cured end state, surface final score.
-8. **Polish & report**: tune constants by playtesting, write the LaTeX report (include an Analysis section: vary node count, drop rates, trust-threshold defaults, and measure cure convergence time / detection accuracy), record a demo.
+8. **Polish & report**: tune constants by playtesting, write the report in the course's LaTeX template, record a demo.
 
 ## 14. Tunable parameters (defaults to start from, expect to retune by playtesting)
 
 | Parameter | Default |
 |---|---|
-| Node count | 30 |
+| Node count | 25 |
 | Average node degree | 4-6 |
 | Incubation duration | uniform random, 60-180 ticks |
 | Cure run length | 5 hops |
@@ -175,5 +175,5 @@ POST /control/set_trust_threshold {"value": 0.6}
 
 - [ ] GitHub repo, `main` branch, all members (n/a, solo) added as collaborators, `gciatto` and `matteomagnini` given admin.
 - [ ] Working Docker Compose demo (`docker compose up` should just work).
-- [ ] Final report in the course's LaTeX template, including the Analysis section described above.
+- [ ] Final report in the course's LaTeX template, attached as a PDF to the project thread on the Projects Forum.
 - [ ] Short demo recording or live demo ready for the 12-15 minute presentation + Q&A with prof. Omicini.
