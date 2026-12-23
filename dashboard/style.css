@@ -211,7 +211,7 @@ body.player-view .log-row .ok { color: #2f6b16 !important; }
 .speed-group button.active { background: #3a3a1c; border-color: var(--hazard); color: var(--hazard); }
 
 #start-overlay {
-  position: absolute; inset: 0;
+  position: absolute; inset: 0; z-index: 30;
   display: flex; align-items: center; justify-content: center;
   background: rgba(17, 19, 15, 0.75);
 }
