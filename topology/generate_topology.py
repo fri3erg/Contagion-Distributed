@@ -8,17 +8,11 @@ and links. By default this script reads it and writes the matching
 docker-compose.yml (one service per node, each told its neighbors), together
 with the tunable balance parameters in TUNABLES below. Run it after editing
 the map or TUNABLES, then `docker compose up`.
-
-With --random it instead generates a network of any size, for the analysis
-runs: a Watts-Strogatz-style small-world graph (ring lattice + random
-rewiring), checked and repaired for connectivity. Random networks are
-written to separate files so they never overwrite the hand-made map.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import random
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -64,86 +58,6 @@ CURE_BUDGET = "-1"
 SNIPE_COOLDOWN_TICKS = "2"  # days before the next shot
 CURE_COOLDOWN_TICKS = "2"  # days before the cure can be used again
 MAX_TICKS = "365"  # game length cap in ticks ("days"), spec sec. 8 tick budget
-
-
-def generate_graph(n: int, k: int, rewire_p: float, rng: random.Random) -> set[frozenset]:
-    ids = list(range(n))
-    edges: set[frozenset] = set()
-    for i in ids:
-        for j in range(1, k // 2 + 1):
-            edges.add(frozenset((i, (i + j) % n)))
-
-    for e in list(edges):
-        if rng.random() >= rewire_p:
-            continue
-        a, b = tuple(e)
-        candidates = [x for x in ids if x != a and frozenset((a, x)) not in edges]
-        if not candidates:
-            continue
-        c = rng.choice(candidates)
-        edges.discard(e)
-        edges.add(frozenset((a, c)))
-
-    _ensure_connected(n, edges, rng)
-    return edges
-
-
-def _ensure_connected(n: int, edges: set[frozenset], rng: random.Random) -> None:
-    adj: dict[int, set[int]] = {i: set() for i in range(n)}
-    for e in edges:
-        a, b = tuple(e)
-        adj[a].add(b)
-        adj[b].add(a)
-
-    def component_of(start: int) -> set[int]:
-        seen = {start}
-        stack = [start]
-        while stack:
-            cur = stack.pop()
-            for nxt in adj[cur]:
-                if nxt not in seen:
-                    seen.add(nxt)
-                    stack.append(nxt)
-        return seen
-
-    visited: set[int] = set()
-    components: list[set[int]] = []
-    for i in range(n):
-        if i not in visited:
-            comp = component_of(i)
-            visited |= comp
-            components.append(comp)
-
-    # Bridge every extra component to the first one with a single edge.
-    while len(components) > 1:
-        a = rng.choice(list(components[0]))
-        other = components.pop()
-        b = rng.choice(list(other))
-        edges.add(frozenset((a, b)))
-        adj[a].add(b)
-        adj[b].add(a)
-        components[0] |= other
-
-
-def build_topology(n: int, k: int, rewire_p: float, seed: int | None) -> dict:
-    rng = random.Random(seed)
-    edges = generate_graph(n, k, rewire_p, rng)
-    ids = [f"node-{i:02d}" for i in range(n)]
-    patient_zero = rng.choice(ids)
-
-    nodes = [
-        {"id": nid, "udp_port": 7000, "tcp_port": 7001, "control_port": 8000}
-        for nid in ids
-    ]
-    edge_pairs = sorted(
-        tuple(sorted((ids[a], ids[b]))) for a, b in (tuple(e) for e in edges)
-    )
-    return {
-        "nodes": nodes,
-        "edges": [list(e) for e in edge_pairs],
-        "patient_zero": patient_zero,
-        "generated_with": {"n": n, "k": k, "rewire_p": rewire_p, "seed": seed},
-    }
 
 
 def load_topology(path) -> dict:
@@ -228,26 +142,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--map", default=str(HERE / "topology.json"),
                         help="the hand-made map to read (default: the game's map)")
-    parser.add_argument("--random", action="store_true",
-                        help="generate a random small-world network instead of reading the map")
-    parser.add_argument("--nodes", type=int, default=25)
-    parser.add_argument("--degree", type=int, default=4, help="average node degree (even number)")
-    parser.add_argument("--rewire-p", type=float, default=0.15)
-    parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--topology-out", default=str(HERE / "random_topology.json"),
-                        help="where --random writes its network")
-    parser.add_argument("--compose-out", default=None,
-                        help="default: docker-compose.yml, or docker-compose.random.yml with --random")
+    parser.add_argument("--compose-out", default=str(REPO_ROOT / "docker-compose.yml"))
     args = parser.parse_args()
 
-    if args.random:
-        topology = build_topology(args.nodes, args.degree, args.rewire_p, args.seed)
-        Path(args.topology_out).write_text(json.dumps(topology, indent=2) + "\n", encoding="utf-8")
-        print(f"wrote {args.topology_out}")
-        compose_out = args.compose_out or str(REPO_ROOT / "docker-compose.random.yml")
-    else:
-        topology = load_topology(args.map)
-        compose_out = args.compose_out or str(REPO_ROOT / "docker-compose.yml")
+    topology = load_topology(args.map)
+    compose_out = args.compose_out
     Path(compose_out).write_text(render_compose(topology), encoding="utf-8")
 
     degrees = [len(v) for v in neighbors_of(topology).values()]

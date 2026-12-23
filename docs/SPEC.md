@@ -71,7 +71,7 @@ A global **trust threshold** (0.0–1.0), set by the player and broadcast to all
 
 Three logical planes, all necessary to keep the game plane genuinely distributed while still being observable and playable:
 
-1. **Data plane (peer-to-peer, the actual distributed systems content)**: node-to-node gossip mesh. UDP for heartbeat, TCP for high-trust sync, cure-run and alert messages ride whichever tier the trust threshold currently permits between that pair. No central coordinator. Each node only knows its direct neighbors (fixed at startup from a topology config, e.g. random graph or small-world, average degree ~4-6).
+1. **Data plane (peer-to-peer, the actual distributed systems content)**: node-to-node gossip mesh. UDP for heartbeat, TCP for high-trust sync, cure-run and alert messages ride whichever tier the trust threshold currently permits between that pair. No central coordinator. Each node only knows its direct neighbors (fixed at startup from the hand-made map in topology/topology.json).
 2. **Control plane**: each node exposes a small local HTTP (or plain TCP+JSON) endpoint accepting exactly three commands: `set_trust_threshold`, `snipe`, `cure`. The dashboard/game-master service calls these directly per node; this is an out-of-band management channel, analogous to a real control plane vs. data plane split (e.g. Kubernetes).
 3. **Observability plane**: each node emits structured JSON events (state changes, relay outcomes, alerts sent/received, heartbeat anomalies) to a lightweight aggregator service, which the dashboard subscribes to over WebSocket. This plane is read-only and has no authority over game state; it only reflects it.
 

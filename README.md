@@ -68,10 +68,6 @@ the balance values in `TUNABLES` at the top of the script below, regenerate
 python topology/generate_topology.py
 ```
 
-For experiments, `--random --nodes 40` generates a random network of any
-size into separate files (`topology/random_topology.json`,
-`docker-compose.random.yml`), leaving the map alone.
-
 ## Tests
 
 ```
