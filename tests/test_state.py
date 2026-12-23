@@ -128,3 +128,16 @@ def test_hunting_carrier_infects_much_more_often():
     assert roll_exposure(sm, cfg, random.Random(1), "heartbeat") is False  # still a quiet carrier
     sm.maybe_turn_overt(10)
     assert roll_exposure(sm, cfg, random.Random(1), "heartbeat") is True
+
+
+def test_overt_zombie_hunts_too():
+    from types import SimpleNamespace
+    from node.infection import roll_exposure
+    cfg = SimpleNamespace(infect_p_baseline_min=0.0, infect_p_baseline_max=0.0,
+                          infect_p_trust_min=0.0, infect_p_trust_max=0.0, infect_p_hunting=1.0)
+    sm = make_sm()
+    sm.infect(current_tick=0)
+    sm.record_spread()
+    sm.maybe_turn_overt(10)
+    assert sm.state == NodeState.OVERT
+    assert roll_exposure(sm, cfg, random.Random(1), "heartbeat") is True

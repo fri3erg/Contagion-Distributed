@@ -28,9 +28,9 @@ def roll_exposure(state: "StateMachine", cfg: "Config", rng, tier: str) -> bool:
         if tier == "trust_sync":
             if rng.random() < rng.uniform(cfg.infect_p_trust_min, cfg.infect_p_trust_max):
                 return True
-        # OVERT nodes "push harder": always also roll the ambient rate,
-        # on every tier, as an active retry on top of the tier-specific roll.
-        return rng.random() < rng.uniform(cfg.infect_p_baseline_min, cfg.infect_p_baseline_max)
+        # OVERT nodes hunt like a ripe carrier, on every tier, on top of
+        # the extra roll on a trusted meeting.
+        return rng.random() < cfg.infect_p_hunting
     if state.state.value == "INCUBATING":
         if state.hunting:
             # ripe and nobody caught it yet: it pushes hard on every contact
