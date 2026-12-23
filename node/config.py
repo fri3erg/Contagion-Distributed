@@ -62,7 +62,7 @@ class Config:
     # Cure relay (Spec sec. 5, 14)
     cure_run_length: int = field(default_factory=lambda: _env_int("CURE_RUN_LENGTH", 4))
     cure_runs_for_100: int = field(default_factory=lambda: _env_int("CURE_RUNS_FOR_100", 12))
-    relay_p_healthy: float = field(default_factory=lambda: _env_float("RELAY_P_HEALTHY", 0.966))
+    relay_p_healthy: float = field(default_factory=lambda: _env_float("RELAY_P_HEALTHY", 0.90))
     relay_p_infected: float = field(default_factory=lambda: _env_float("RELAY_P_INFECTED", 0.30))
     cure_run_interval_min: int = field(default_factory=lambda: _env_int("CURE_RUN_INTERVAL_MIN", 4))
     cure_run_interval_max: int = field(default_factory=lambda: _env_int("CURE_RUN_INTERVAL_MAX", 8))
