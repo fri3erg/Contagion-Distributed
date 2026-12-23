@@ -81,7 +81,7 @@ class Config:
     trust_initial: float = field(default_factory=lambda: _env_float("TRUST_INITIAL", 0.2))
     trust_threshold_default: float = field(default_factory=lambda: _env_float("TRUST_THRESHOLD_DEFAULT", 0.5))
     trust_increment_heartbeat: float = field(default_factory=lambda: _env_float("TRUST_INCREMENT_HEARTBEAT", 0.03))
-    trust_increment_sync: float = field(default_factory=lambda: _env_float("TRUST_INCREMENT_SYNC", 0.015))
+    trust_increment_sync: float = field(default_factory=lambda: _env_float("TRUST_INCREMENT_SYNC", 0.03))
     trust_penalty_anomaly: float = field(default_factory=lambda: _env_float("TRUST_PENALTY_ANOMALY", 0.1))
     high_trust_sync_period_ticks: int = field(default_factory=lambda: _env_int("HIGH_TRUST_SYNC_PERIOD_TICKS", 4))
 
