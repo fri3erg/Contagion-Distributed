@@ -334,7 +334,8 @@ async def _handle_trust_sync(node: "Node", msg: dict) -> dict:
     await _receive_exposure(node, msg, "trust_sync")
     if sender:
         _bump_trust(node, sender, node.cfg.trust_increment_sync)
-    resp = {"type": "trust_sync_ack", "from": node.cfg.node_id, "payload": {"tick": node.tick}}
+    # the meeting carries nothing: the contact itself is what counts
+    resp = {"type": "ack", "from": node.cfg.node_id}
     if sender:
         _maybe_attach_exposure(node, resp, sender, "trust_sync")
     return resp
@@ -371,8 +372,7 @@ async def send_tcp_message(node: "Node", neighbor: str, msg: dict, timeout: floa
 
 
 async def send_trust_sync(node: "Node", neighbor: str) -> None:
-    msg = {"type": "trust_sync", "from": node.cfg.node_id, "to": neighbor,
-           "payload": {"tick": node.tick}}
+    msg = {"type": "trust_sync", "from": node.cfg.node_id, "to": neighbor}
     _maybe_attach_exposure(node, msg, neighbor, "trust_sync")
     node.stats["trust_syncs_sent"] += 1
     resp = await send_tcp_message(node, neighbor, msg)

@@ -4,7 +4,7 @@ Crucial distributed-systems point: an infected node is the only party that
 ever knows it is infected, so it must be the one to decide -- unilaterally,
 locally -- whether a given contact transmits the pathogen. It does so by
 attaching a hidden exposure marker to the outgoing message it was sending
-anyway (a heartbeat or a trust-sync payload). The receiving node has no
+anyway (a heartbeat or a trust-sync meeting). The receiving node has no
 special knowledge of the sender; it just interprets a field on a message it
 received, exactly as it would any other protocol field. No shared memory,
 no peeking at the neighbor's true state.
