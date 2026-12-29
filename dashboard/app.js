@@ -380,24 +380,13 @@ function renderStatus() {
   }
 }
 
-// Change a number and make it "bump" (a short CSS animation), but only if
-// it really changed, so the numbers don't flash on every repaint.
-function setStat(el, value) {
-  const text = String(value);
-  if (el.textContent === text) return;
-  el.textContent = text;
-  el.classList.remove("bump");
-  void el.offsetWidth;  // restart the animation
-  el.classList.add("bump");
-}
-
 // The top strip: cure percentage with its fill bar, and the day.
 function renderStrip(g) {
   const pct = Math.round(Math.min(1, g.cure_progress || 0) * 100);
-  setStat(els.strip.cure, `${pct}%`);
+  els.strip.cure.textContent = `${pct}%`;
   els.strip.cureFill.style.setProperty("--p", `${pct}%`);
   els.strip.cureFill.parentElement.classList.toggle("ready", pct >= 100);
-  setStat(els.strip.tick, g.tick ?? 0);
+  els.strip.tick.textContent = g.tick ?? 0;
 }
 
 // Non-blocking pop-up; the game keeps running underneath.

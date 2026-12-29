@@ -293,8 +293,6 @@ button.on { border-color: var(--hazard); color: var(--hazard); }
 #strip .cure { border-color: #2f4a5c; }
 #strip .cure b { color: var(--cure); }
 #strip .dim b { color: var(--text); }
-#strip .bump { animation: bump 0.5s ease-out; }
-@keyframes bump { from { transform: scale(1.35); } to { transform: scale(1); } }
 
 #toasts {
   position: fixed; top: 130px; left: 50%; transform: translateX(-50%);
