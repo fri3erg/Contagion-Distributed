@@ -225,11 +225,11 @@ function updateNode(id) {
   }
 }
 
-// Draw a courier's route over the map for 5 seconds (red if it got lost).
-function highlightPath(path, failed) {
+// Draw a courier's route over the map for 5 seconds when it arrives.
+function highlightPath(path) {
   const pts = path.map((id) => state.positions[id]).filter(Boolean);
   if (pts.length < 2) return;
-  const pl = svgEl("polyline", { class: `path-hl${failed ? " failed" : ""}`,
+  const pl = svgEl("polyline", { class: "path-hl",
     points: pts.map((p) => `${p.x},${p.y}`).join(" ") }, layers.paths);
   setTimeout(() => pl.remove(), 5000);
 }
@@ -565,22 +565,12 @@ function headline(ev) {
 // an event shows in the bulletin only if it makes a headline
 const visible = (ev) => headline(ev) !== null;
 
-// One bulletin line. Clicking it shows the courier's path, if there is one,
-// and in the admin view selects the node it is about.
+// One bulletin line: the day and the headline.
 function makeRow(ev) {
   const div = document.createElement("div");
   // the player's own shots and cures stand out from the news
   div.className = `log-row${ev.type === "player_action" ? " player-action" : ""}`;
   div.innerHTML = `<span class="tick">Day ${esc(ev.tick ?? "?")}</span><span class="msg">${headline(ev)}</span>`;
-  if (ev.path || ev.node) {
-    div.classList.add("clickable");
-    div.title = ev.path ? "click: show the courier's path" : "";
-    div.addEventListener("click", () => {
-      if (ev.path) highlightPath(ev.path, ev.type === "cure_run_result" && !ev.success);
-      const target = ev.died_at || ev.node;
-      if (state.admin && target && target !== state.selected) selectNode(target);
-    });
-  }
   return div;
 }
 
@@ -774,7 +764,7 @@ function animate(ev) {
       spawnPacket(ev.node, ev.next_hop, "cure");
       break;
     case "cure_run_result":
-      if (ev.success) highlightPath(ev.path || [], false);
+      if (ev.success) highlightPath(ev.path || []);
       break;
     case "alert_raised":
       for (const nb of state.neighbors[ev.node] || []) spawnPacket(ev.node, nb, "alert");
