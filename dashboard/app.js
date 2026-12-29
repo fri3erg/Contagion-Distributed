@@ -847,9 +847,6 @@ function connect() {
       renderGraph();
       rebuildLog();
       markDirty();
-      // e.g. http://localhost:8000/#node-04 opens with that node selected
-      const fromHash = decodeURIComponent(location.hash.slice(1));
-      if (fromHash && state.neighbors[fromHash] && state.selected !== fromHash) selectNode(fromHash);
       return;
     }
     if (data.type === "status") {
@@ -972,12 +969,6 @@ function applyView() {
   renderStatus();
   rebuildLog();
 }
-
-// Typing #node-04 at the end of the address selects that node.
-window.addEventListener("hashchange", () => {
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (state.neighbors[id] && state.selected !== id) selectNode(id);
-});
 
 els.optAdmin.addEventListener("change", applyView);
 
