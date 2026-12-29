@@ -18,9 +18,6 @@
 //      the flow: connect() -> onmessage -> state changes -> markDirty() ->
 //      one repaint every 250 ms
 //   9. controls: speed, trust slider, snipe/cure drag, bulletin resize
-//
-// The rule behind it all: the page only shows what it is told. Every number
-// comes from the aggregator, nothing here decides who is infected.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let W = 1000;                // canvas width: follows the map panel's shape (fitCanvas)
@@ -102,7 +99,7 @@ const shownState = (id) => {
 // patient zero is a secret too, so only the admin view gets to know it
 const isPZ = (id) => state.admin && id === state.topology?.patient_zero;
 
-// -- layout (force-directed, computed once per topology) ------------------
+// -- layout: where each node goes on the map -------------------------------
 
 // Give the canvas the shape of the map panel, so a wide screen gets a wide
 // network instead of a tall one with empty bands at the sides. Also measure,
@@ -115,200 +112,18 @@ function fitCanvas() {
   state.bulletinPad = b.width > 0 ? (b.right - r.left) * (W / r.width) + 20 : null;
 }
 
-// Returns { nodeId: {x, y} } in canvas units.
+// Place each node from the hand-made map (topology/topology.json), where x
+// and y go from 0 to 1. Returns { nodeId: {x, y} } in canvas units.
 function layout(topology) {
-  const ids = topology.nodes.map((n) => n.id);
-  const idx = Object.fromEntries(ids.map((id, i) => [id, i]));
-  const edges = topology.edges.map(([a, b]) => [idx[a], idx[b]]);
   // the bulletin floats over the bottom-left corner, so the network keeps
   // to the right of it
   const padX = 70, padLeft = state.bulletinPad ?? 380, padTop = 90, padBottom = 80;
   const box = { left: padLeft, right: W - padX, top: padTop, bottom: H - padBottom };
-
-  // The game's map is drawn by hand: each node has its place (x, y from 0
-  // to 1). Only a topology without positions (a generated one, e.g. for the
-  // analysis runs) gets a computed layout.
-  if (topology.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))) {
-    const pos = {};
-    for (const n of topology.nodes) {
-      pos[n.id] = { x: box.left + n.x * (box.right - box.left), y: box.top + n.y * (box.bottom - box.top) };
-    }
-    return pos;
-  }
-
-  // A force layout lands in a different arrangement depending on where it
-  // starts, and some arrangements tangle the links in the middle. Try a few
-  // starts (seeded, so the map is the same on every reload; 64 take about
-  // 0.1 s for 25 nodes) and keep the one
-  // whose links cross least and run through other nodes least.
-  let best = null;
-  for (let attempt = 0; attempt < 64; attempt++) {
-    const pts = forceLayout(ids.length, edges, attempt);
-    fitToBox(pts, box);
-    for (let round = 0; round < 4; round++) {
-      spreadOut(pts, box);
-      if (!pushOffLinks(pts, edges, box)) break;
-    }
-    const score = linkScore(pts, edges);
-    if (!best || score < best.score) best = { pts, score };
-  }
   const pos = {};
-  ids.forEach((id, i) => { pos[id] = { x: best.pts[i].x, y: best.pts[i].y }; });
+  for (const n of topology.nodes) {
+    pos[n.id] = { x: box.left + n.x * (box.right - box.left), y: box.top + n.y * (box.bottom - box.top) };
+  }
   return pos;
-}
-
-// A tiny random number generator that gives the same numbers for the same
-// seed (Math.random can't be seeded). Only the force layout uses it, so the
-// same network always gets the same picture.
-function seededRandom(seed) {
-  let t = seed * 0x9e3779b9 + 0x6d2b79f5;
-  return () => {
-    t = (t + 0x6d2b79f5) | 0;
-    let r = Math.imul(t ^ (t >>> 15), 1 | t);
-    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// Repulsion between all nodes, springs along links, a weak pull to the
-// centre. Attempt 0 starts from a ring, the others from random spots.
-function forceLayout(n, edges, attempt) {
-  const rnd = seededRandom(attempt + 1);
-  const arr = Array.from({ length: n }, (_, i) => {
-    if (attempt === 0) {
-      const a = (2 * Math.PI * i) / n;
-      return { x: W / 2 + 250 * Math.cos(a), y: H / 2 + 250 * Math.sin(a), vx: 0, vy: 0 };
-    }
-    return { x: W / 2 + (rnd() - 0.5) * 600, y: H / 2 + (rnd() - 0.5) * 600, vx: 0, vy: 0 };
-  });
-  for (let iter = 0; iter < 300; iter++) {
-    for (let i = 0; i < n; i++) {
-      let fx = 0, fy = 0;
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
-        const dx = arr[i].x - arr[j].x, dy = arr[i].y - arr[j].y;
-        const d2 = Math.max(dx * dx + dy * dy, 40), d = Math.sqrt(d2);
-        fx += (dx / d) * (40000 / d2);
-        fy += (dy / d) * (40000 / d2);
-      }
-      arr[i].vx = (arr[i].vx + fx + (W / 2 - arr[i].x) * 0.002) * 0.6;
-      arr[i].vy = (arr[i].vy + fy + (H / 2 - arr[i].y) * 0.002) * 0.6;
-    }
-    for (const [a, b] of edges) {
-      const dx = arr[b].x - arr[a].x, dy = arr[b].y - arr[a].y;
-      const d = Math.max(Math.hypot(dx, dy), 1), f = (d - 140) * 0.02;
-      arr[a].vx += (dx / d) * f; arr[a].vy += (dy / d) * f;
-      arr[b].vx -= (dx / d) * f; arr[b].vy -= (dy / d) * f;
-    }
-    arr.forEach((p) => { p.x += p.vx; p.y += p.vy; });
-  }
-  return arr;
-}
-
-// Stretch the points so they fill the box exactly (keeps the shape).
-function fitToBox(pts, box) {
-  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  for (const p of pts) {
-    p.x = ((p.x - minX) / Math.max(maxX - minX, 1)) * (box.right - box.left) + box.left;
-    p.y = ((p.y - minY) / Math.max(maxY - minY, 1)) * (box.bottom - box.top) + box.top;
-  }
-}
-
-// Distance from point p to the segment a-b.
-function segmentDistance(p, a, b) {
-  const dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
-  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
-  return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
-}
-
-const LINK_CLEARANCE = R + 12;
-
-// A link drawn through a node it doesn't belong to looks like it connects
-// to that node. Slide such nodes sideways off the link.
-function pushOffLinks(pts, edges, box) {
-  let moved = false;
-  for (const [a, b] of edges) {
-    const A = pts[a], B = pts[b];
-    for (let i = 0; i < pts.length; i++) {
-      if (i === a || i === b) continue;
-      const p = pts[i], { d, t } = segmentDistance(p, A, B);
-      if (d >= LINK_CLEARANCE || t <= 0 || t >= 1) continue;
-      moved = true;
-      // perpendicular to the link, on whichever side the node already is
-      let nx = -(B.y - A.y), ny = B.x - A.x;
-      const nl = Math.hypot(nx, ny) || 1;
-      nx /= nl; ny /= nl;
-      if ((p.x - A.x) * nx + (p.y - A.y) * ny < 0) { nx = -nx; ny = -ny; }
-      const push = LINK_CLEARANCE - d + 2;
-      p.x = Math.min(box.right, Math.max(box.left, p.x + nx * push));
-      p.y = Math.min(box.bottom, Math.max(box.top, p.y + ny * push));
-    }
-  }
-  return moved;
-}
-
-// True if segment a-b crosses segment c-d. `side` says on which side of a
-// line a point is; two segments cross when each one has the other's ends on
-// opposite sides.
-function linksCross(a, b, c, d) {
-  const side = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
-  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
-}
-
-// Lower is cleaner: crossings, plus links through other nodes (worse),
-// plus overlapping nodes (worst).
-function linkScore(pts, edges) {
-  let score = 0;
-  for (let i = 0; i < edges.length; i++) {
-    const [a, b] = edges[i];
-    for (let j = i + 1; j < edges.length; j++) {
-      const [c, d] = edges[j];
-      if (a === c || a === d || b === c || b === d) continue;
-      if (linksCross(pts[a], pts[b], pts[c], pts[d])) score += 1;
-    }
-    for (let k = 0; k < pts.length; k++) {
-      if (k !== a && k !== b && segmentDistance(pts[k], pts[a], pts[b]).d < LINK_CLEARANCE) score += 4;
-    }
-  }
-  for (let i = 0; i < pts.length; i++) {
-    for (let j = i + 1; j < pts.length; j++) {
-      if (Math.abs(pts[i].x - pts[j].x) < 2 * R + 24 && Math.abs(pts[i].y - pts[j].y) < 2 * R + 36) score += 10;
-    }
-  }
-  return score;
-}
-
-// Fitting the force layout into the box can squeeze nodes together, more so
-// the bigger the network. Push apart any two nodes whose footprints (the dot
-// plus the two text lines under it) overlap, keeping everyone inside the box.
-function spreadOut(points, box) {
-  const gapX = 2 * R + 24, gapY = 2 * R + 36;
-  for (let iter = 0; iter < 400; iter++) {
-    let moved = false;
-    for (let i = 0; i < points.length; i++) {
-      for (let j = i + 1; j < points.length; j++) {
-        const a = points[i], b = points[j];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const overlapX = gapX - Math.abs(dx), overlapY = gapY - Math.abs(dy);
-        if (overlapX <= 0 || overlapY <= 0) continue;
-        moved = true;
-        // separate along the axis that needs the smaller push
-        if (overlapX / gapX < overlapY / gapY) {
-          const s = (dx >= 0 ? 1 : -1) * overlapX / 2;
-          a.x -= s; b.x += s;
-        } else {
-          const s = (dy >= 0 ? 1 : -1) * overlapY / 2;
-          a.y -= s; b.y += s;
-        }
-      }
-    }
-    for (const p of points) {
-      p.x = Math.min(box.right, Math.max(box.left, p.x));
-      p.y = Math.min(box.bottom, Math.max(box.top, p.y));
-    }
-    if (!moved) break;
-  }
 }
 
 // -- graph ------------------------------------------------------------------
