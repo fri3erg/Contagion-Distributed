@@ -2,7 +2,7 @@
 // Pure presentation -- nothing here knows anything the event stream
 // doesn't already say.
 
-const NAMES = ["Sophie", "Marius", "Carla", "Dario", "Elsa", "Fabio", "Gina", "Matteo",
+const NAMES = ["Sophie", "Marius", "Chiara", "Dario", "Elsa", "Pranav", "Julia", "Matteo",
   "Maddie", "Petter", "Nina", "Otto", "Pia", "Rocco", "Sara", "Aitor"];
 
 function nodeIndex(id) {
@@ -30,11 +30,11 @@ function faceEl(name, attrs, parent) {
 const LOOKS = [
   ["bun", "#c98a52", "glasses"],          // Sophie
   ["spiky", "#2b2118", "beard"],          // Marius
-  ["bob", "#d8b04a", "bow"],              // Carla
+  ["bob", "#d8b04a", "bow"],              // Chiara
   ["tuft", "#7a4a26", "hat"],             // Dario
   ["curly", "#b5452c", "earring"],        // Elsa
-  ["bald", null, "mustache", "monocle"],  // Fabio
-  ["mohawk", "#3f9e5c", "freckles"],      // Gina
+  ["bald", null, "mustache", "monocle"],  // Pranav
+  ["mohawk", "#3f9e5c", "freckles"],      // Julia
   ["tuft", "#e2dcc8", "headphones"],      // Matteo
   ["bob", "#5a3a22", "blush"],            // Maddie
   ["spiky", "#d8b04a", "eyepatch"],       // Petter
