@@ -7,7 +7,7 @@ state, it only observes and relays:
 1. Observability sink: nodes POST JSON events here one-way; they are
    logged, tallied (for display-only derived stats like cure progress and
    alive count) and broadcast to any connected dashboard over WebSocket.
-2. Control-plane proxy: the dashboard cannot reach 30 separate node
+2. Control-plane proxy: the dashboard cannot reach 25 separate node
    containers directly from a browser, so this exposes one HTTP surface
    that forwards snipe/cure/set_trust_threshold calls to the right node
    over the Docker-internal network. It also enforces the reload time
@@ -33,11 +33,15 @@ from aiohttp import web
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("aggregator")
 
+# kept in memory: older events and alerts fall off the end
 MAX_EVENT_LOG = 20000
 MAX_ALERT_FEED = 200
+# every state a node can be in (INCUBATING = covert zombie)
 STATES = ("HEALTHY", "INCUBATING", "OVERT", "CURED", "DEAD")
 
 
+# All the aggregator knows about the current game, built only from what the
+# nodes reported. One instance lives for the whole life of the process.
 class Aggregator:
     def __init__(self, topology: dict, cure_runs_for_100: int):
         self.topology = topology
@@ -69,6 +73,7 @@ class Aggregator:
         self._lock = asyncio.Lock()
         self._clear_game()
 
+    # Forget everything about the last game (called at start and on restart).
     def _clear_game(self) -> None:
         self.node_states: dict[str, dict] = {
             nid: {"state": "INCUBATING" if nid == self.patient_zero else "HEALTHY", "ts": time.time()}
@@ -114,21 +119,28 @@ class Aggregator:
         """The tool was just used: it can't be used again for a couple of days."""
         self.ready_at[action] = self.median_tick() + self.cooldown[action]
 
+    # days until the tool can be used again (0 = ready)
     def cooldown_left(self, action: str) -> int:
         return max(0, self.ready_at[action] - self.median_tick())
 
+    # a random game id, never the same as the current one
     def _new_epoch(self) -> int:
         while True:
             epoch = random.randint(1, 2**31 - 1)
             if epoch != getattr(self, "epoch", None):
                 return epoch
 
+    # what a node gets on reset: the game id, whether it is patient zero, the speed
     def _reset_body(self, node_id: str) -> dict:
         return {"epoch": self.epoch, "patient_zero": node_id == self.patient_zero, **self.speed}
 
+    # Send a command to every node at the same time. body_fn builds each
+    # node's body, so a reset can tell only one node it is patient zero.
     async def send_to_all(self, endpoint: str, body_fn) -> None:
         await asyncio.gather(*(self.send_to(nid, endpoint, body_fn(nid)) for nid in self.nodes_by_id))
 
+    # Send one command to one node and ignore the answer. If it fails,
+    # _reconcile sends it again when the node's next status shows it missed it.
     async def send_to(self, node_id: str, endpoint: str, body: dict) -> None:
         if self.session is None:
             return
@@ -161,9 +173,12 @@ class Aggregator:
         asyncio.create_task(self.send_to(node_id, endpoint, body))
 
     # -- derived / display-only stats -----------------------------------
+    # 0.0 to 1.0: successful courier runs out of the 12 needed
     def cure_progress(self) -> float:
         return min(1.0, len(self.successful_run_ids) / self.cure_runs_for_100)
 
+    # There is no central clock: "today" is the middle of the days the nodes
+    # report, so one slow or stuck node can't drag it.
     def median_tick(self) -> int:
         ticks = sorted(st.get("tick", 0) for st in self.node_status.values())
         return ticks[len(ticks) // 2] if ticks else 0
@@ -179,6 +194,9 @@ class Aggregator:
         self.series.append(point)
         return point
 
+    # The game as a whole, worked out fresh each time: counts per state,
+    # cure, speed, reloads and whether an end condition holds. Sent with
+    # every websocket message.
     def game_status(self) -> dict:
         states = [v["state"] for v in self.node_states.values()]
         alive = sum(1 for s in states if s != "DEAD")
@@ -224,6 +242,8 @@ class Aggregator:
             "cooldown_left": {a: self.cooldown_left(a) for a in self.cooldown},
         }
 
+    # Everything a dashboard needs to draw the game from nothing: sent when
+    # a page connects and after a restart.
     def snapshot(self) -> dict:
         return {
             "type": "snapshot",
@@ -236,6 +256,7 @@ class Aggregator:
             "debug": self.debug_view(),
         }
 
+    # the counters behind the evidence badges and the admin view
     def debug_view(self) -> dict:
         return {
             "node_status": self.node_status,
@@ -247,6 +268,9 @@ class Aggregator:
         }
 
     # -- event ingestion --------------------------------------------------
+    # Handle one message from a node (called by POST /events): drop it if it
+    # is from another game, update the counters, check for game over and pass
+    # it on to the dashboards.
     async def ingest(self, event: dict) -> None:
         etype = event.get("type")
         node_id = event.get("node")
@@ -285,6 +309,8 @@ class Aggregator:
                     }
             elif etype == "cure_run_started":
                 self.runs_started += 1
+            # a success counts towards the cure, a loss is evidence (X) against
+            # the node where the courier vanished
             elif etype == "cure_run_result":
                 outcome = "completed" if event.get("success") else event.get("reason", "failed")
                 self.run_outcomes[outcome] = self.run_outcomes.get(outcome, 0) + 1
@@ -324,6 +350,7 @@ class Aggregator:
         logger.info("game %s over: %s, score %s/%s", self.epoch, reason, g["score"], g["total"])
         asyncio.create_task(self.send_to_all("set_speed", lambda _nid: {"paused": True}))
 
+    # Send one message to every open dashboard, dropping the ones that closed.
     async def _broadcast(self, payload: dict) -> None:
         if not self.ws_clients:
             return
@@ -338,9 +365,13 @@ class Aggregator:
             self.ws_clients.discard(ws)
 
 
+# -- HTTP routes ----------------------------------------------------------
+# Each function below answers one URL. The nodes use /events; the dashboard
+# uses the rest.
 routes = web.RouteTableDef()
 
 
+# every node sends all its events and status reports here
 @routes.post("/events")
 async def post_event(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
@@ -352,12 +383,14 @@ async def post_event(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
+# the map: nodes, links and positions
 @routes.get("/topology")
 async def get_topology(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
     return web.json_response(agg.topology)
 
 
+# the game status; also the Docker health check
 @routes.get("/status")
 async def get_status(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
@@ -390,6 +423,8 @@ async def get_event_log(request: web.Request) -> web.Response:
     }, headers={"Content-Disposition": "attachment; filename=contagion-run.json"})
 
 
+# The live connection to a dashboard: a snapshot first, then every status
+# and event as it arrives. The page never sends anything back on it.
 @routes.get("/ws")
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     agg: Aggregator = request.app["agg"]
@@ -405,6 +440,8 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     return ws
 
 
+# Pass the player's snipe or cure to the one node it targets and hand the
+# node's answer back (502 if the node doesn't answer within 3 s).
 async def _forward_control(request: web.Request, endpoint: str) -> web.Response:
     agg: Aggregator = request.app["agg"]
     session: aiohttp.ClientSession = request.app["session"]
@@ -429,6 +466,8 @@ async def _forward_control(request: web.Request, endpoint: str) -> web.Response:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
 
+# The player's snipe: check the game rules, then forward it. The reload
+# starts only if the node accepted the shot.
 @routes.post("/control/{node_id}/snipe")
 async def control_snipe(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
@@ -442,6 +481,7 @@ async def control_snipe(request: web.Request) -> web.Response:
     return resp
 
 
+# Same as snipe, but the cure must also be at 100%.
 @routes.post("/control/{node_id}/cure")
 async def control_cure(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
@@ -496,6 +536,7 @@ async def control_speed_all(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, **agg.speed, "started": agg.started})
 
 
+# the restart button: a new game with a new patient zero
 @routes.post("/control/restart")
 async def control_restart(request: web.Request) -> web.Response:
     agg: Aggregator = request.app["agg"]
@@ -517,11 +558,14 @@ def build_app(topology: dict, dashboard_dir: str, cure_runs_for_100: int) -> web
     app.on_response_prepare.append(_always_revalidate)
     app.add_routes(routes)
     if os.path.isdir(dashboard_dir):
+        # the page itself at http://localhost:8000/
         async def index(_request: web.Request) -> web.FileResponse:
             return web.FileResponse(os.path.join(dashboard_dir, "index.html"))
         app.router.add_get("/", index)
+        # every other file (app.js, style.css...) straight from the folder
         app.router.add_static("/", dashboard_dir, name="dashboard")
 
+    # one HTTP client for all calls to the nodes, opened at start, closed at exit
     async def _session_ctx(app):
         app["session"] = aiohttp.ClientSession()
         app["agg"].session = app["session"]
@@ -532,6 +576,8 @@ def build_app(topology: dict, dashboard_dir: str, cure_runs_for_100: int) -> web
     return app
 
 
+# Read the settings (flags, else environment, else defaults), load the map
+# and serve on port 8000 until the container stops.
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--topology", default=os.environ.get("TOPOLOGY_PATH", "topology/topology.json"))
