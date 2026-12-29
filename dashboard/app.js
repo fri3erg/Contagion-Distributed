@@ -163,7 +163,7 @@ function renderGraph() {
     const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
     const long = linkLen(edge) > longLink ? " long" : "";
     // every link is drawn as two halves, one per end, because each node has
-    // its own opinion of the link (its trust and whether it uses TCP or UDP)
+    // its own opinion of the link (whether it uses TCP or UDP)
     halfEls[`${a}|${b}`] = svgEl("line", { class: `half unknown${long}`, x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
     halfEls[`${b}|${a}`] = svgEl("line", { class: `half unknown${long}`, x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
   }
@@ -228,8 +228,6 @@ function updateNode(id) {
       if (!half) continue;
       half.classList.remove("unknown", "tcp", "udp");
       half.classList.add(s === "DEAD" ? "unknown" : tier);
-      // more trust = a more solid line
-      half.style.strokeOpacity = 0.35 + 0.65 * (st.trust?.[nb] ?? 0);
     }
   }
 }
