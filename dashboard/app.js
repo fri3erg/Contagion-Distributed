@@ -1077,31 +1077,21 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape") stopAim(fals
 
 // -- bulletin: drag the red pin up or down to resize it -------------------------
 
-// The height is a CSS variable, and it is saved in localStorage so the page
-// remembers it after a reload.
+// The height is a CSS variable, kept between 70 px and 3/4 of the window.
 const BULLETIN_MIN = 70;
 function setBulletinHeight(h) {
   const clamped = Math.max(BULLETIN_MIN, Math.min(window.innerHeight * 0.75, h));
   els.logPanel.style.setProperty("--bulletin-h", `${clamped}px`);
-  return clamped;
 }
-try {
-  const saved = Number(localStorage.getItem("bulletinHeight"));
-  if (saved) setBulletinHeight(saved);
-} catch (_) { /* storage unavailable */ }
 
 els.pin.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   const startY = e.clientY;
   const startH = els.logPanel.getBoundingClientRect().height;
-  let height = startH;
   // dragging up makes it taller: the pin is on the top edge
-  const move = (ev) => { height = setBulletinHeight(startH + (startY - ev.clientY)); };
+  const move = (ev) => setBulletinHeight(startH + (startY - ev.clientY));
   window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", () => {
-    window.removeEventListener("pointermove", move);
-    try { localStorage.setItem("bulletinHeight", String(Math.round(height))); } catch (_) { /* ignore */ }
-  }, { once: true });
+  window.addEventListener("pointerup", () => window.removeEventListener("pointermove", move), { once: true });
 });
 applyView();
 connect();
