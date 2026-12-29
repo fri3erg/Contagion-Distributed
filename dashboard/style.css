@@ -114,9 +114,6 @@ svg#graph-svg { width: 100%; height: 100%; display: block; }
 /* links are cables; a trusted (TCP) half gets a hazard-yellow core */
 .half { stroke: var(--cable); stroke-width: 4; stroke-linecap: round; }
 .half.tcp { stroke: var(--cure); stroke-width: 3; stroke-dasharray: 10 7; animation: cable-flow 0.9s linear infinite; }
-/* long cross-map links: fainter, so the middle of the map doesn't clog up */
-.half.long { stroke-width: 3; opacity: 0.45; }
-.half.long.tcp { stroke-width: 2; }
 @keyframes cable-flow { to { stroke-dashoffset: -17; } }
 .half.udp, .half.unknown { stroke: var(--cable); }
 

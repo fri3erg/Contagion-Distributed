@@ -152,20 +152,13 @@ function renderGraph() {
   svg.innerHTML = "";
   for (const name of ["edges", "paths", "fx", "nodes", "bubbles"]) layers[name] = svgEl("g", {}, svg);
 
-  // Long links (the network's shortcuts) cross the map, often through the
-  // middle: draw them fainter so the local links around each node read first.
-  const linkLen = ([a, b]) => Math.hypot(state.positions[a].x - state.positions[b].x, state.positions[a].y - state.positions[b].y);
-  const lens = state.topology.edges.map(linkLen).sort((x, y) => x - y);
-  const longLink = 1.5 * (lens[lens.length >> 1] || 0);
-  for (const edge of state.topology.edges) {
-    const [a, b] = edge;
+  for (const [a, b] of state.topology.edges) {
     const pa = state.positions[a], pb = state.positions[b];
     const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
-    const long = linkLen(edge) > longLink ? " long" : "";
     // every link is drawn as two halves, one per end, because each node has
     // its own opinion of the link (whether it uses TCP or UDP)
-    halfEls[`${a}|${b}`] = svgEl("line", { class: `half unknown${long}`, x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
-    halfEls[`${b}|${a}`] = svgEl("line", { class: `half unknown${long}`, x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
+    halfEls[`${a}|${b}`] = svgEl("line", { class: "half unknown", x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
+    halfEls[`${b}|${a}`] = svgEl("line", { class: "half unknown", x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
   }
 
   for (const node of state.topology.nodes) {
