@@ -1,6 +1,6 @@
 """Control plane: a tiny per-node HTTP endpoint (Spec sec. 9.2).
 
-Exactly three commands, matching the spec's schema. This is deliberately
+Five commands: snipe, cure, set_trust_threshold, set_speed, reset. This is deliberately
 out-of-band from the data plane (separate port, plain HTTP+JSON) -- the
 game-master (the aggregator's control proxy, ultimately driven by the
 dashboard) calls these directly per node, the same way a real control
@@ -37,14 +37,8 @@ def build_app(node: "Node") -> web.Application:
         web.post("/control/set_trust_threshold", handle_set_trust_threshold),
         web.post("/control/set_speed", handle_set_speed),
         web.post("/control/reset", handle_reset),
-        web.get("/control/health", handle_health),
     ])
     return app
-
-
-async def handle_health(request: web.Request) -> web.Response:
-    node: "Node" = request.app["node"]
-    return web.json_response({"node": node.cfg.node_id, "state": node.state.state.value})
 
 
 async def handle_snipe(request: web.Request) -> web.Response:
