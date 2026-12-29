@@ -2,8 +2,8 @@
 // Pure presentation -- nothing here knows anything the event stream
 // doesn't already say.
 
-const NAMES = ["Ada", "Bruno", "Carla", "Dario", "Elsa", "Fabio", "Gina", "Ivo",
-  "Lea", "Mirko", "Nina", "Otto", "Pia", "Rocco", "Sara", "Teo"];
+const NAMES = ["Sophie", "Marius", "Carla", "Dario", "Elsa", "Fabio", "Gina", "Matteo",
+  "Maddie", "Petter", "Nina", "Otto", "Pia", "Rocco", "Sara", "Aitor"];
 
 function nodeIndex(id) {
   return Number(String(id).replace(/\D/g, "")) || 0;
@@ -28,22 +28,22 @@ function faceEl(name, attrs, parent) {
 // One hand-picked look per node so nobody shares a face:
 // [hair style, hair colour, accessories...]
 const LOOKS = [
-  ["bun", "#c98a52", "glasses"],          // Ada
-  ["spiky", "#2b2118", "beard"],          // Bruno
+  ["bun", "#c98a52", "glasses"],          // Sophie
+  ["spiky", "#2b2118", "beard"],          // Marius
   ["bob", "#d8b04a", "bow"],              // Carla
   ["tuft", "#7a4a26", "hat"],             // Dario
   ["curly", "#b5452c", "earring"],        // Elsa
   ["bald", null, "mustache", "monocle"],  // Fabio
   ["mohawk", "#3f9e5c", "freckles"],      // Gina
-  ["tuft", "#e2dcc8", "headphones"],      // Ivo
-  ["bob", "#5a3a22", "blush"],            // Lea
-  ["spiky", "#d8b04a", "eyepatch"],       // Mirko
+  ["tuft", "#e2dcc8", "headphones"],      // Matteo
+  ["bob", "#5a3a22", "blush"],            // Maddie
+  ["spiky", "#d8b04a", "eyepatch"],       // Petter
   ["bun", "#2b2118", "headphones"],       // Nina
   ["bald", null, "antenna", "glasses"],   // Otto
   ["curly", "#2b2118", "glasses"],        // Pia
   ["mohawk", "#b5452c", "mustache"],      // Rocco
   ["bob", "#e2dcc8", "earring", "blush"], // Sara
-  ["tuft", "#3b5ea8", "hat", "freckles"], // Teo
+  ["tuft", "#3b5ea8", "hat", "freckles"], // Aitor
 ];
 
 function drawFace(group, id, x, y, r) {
