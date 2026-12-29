@@ -5,10 +5,13 @@
 const NAMES = ["Sophie", "Marius", "Chiara", "Dario", "Elsa", "Pranav", "Julia", "Matteo",
   "Maddie", "Petter", "Nina", "Otto", "Pia", "Rocco", "Sara", "Aitor"];
 
+// "node-07" -> 7: the number in the id picks the name and the face.
 function nodeIndex(id) {
   return Number(String(id).replace(/\D/g, "")) || 0;
 }
 
+// 16 names for 25 nodes: after the 16th they start again with a number,
+// so node-16 is "Sophie 2".
 function nodeName(id) {
   const i = nodeIndex(id);
   return NAMES[i % NAMES.length] + (i >= NAMES.length ? ` ${Math.floor(i / NAMES.length) + 1}` : "");
@@ -18,6 +21,7 @@ function nodeName(id) {
 
 const FACE_NS = "http://www.w3.org/2000/svg";
 
+// Same as svgEl in app.js: make an SVG element and attach it.
 function faceEl(name, attrs, parent) {
   const el = document.createElementNS(FACE_NS, name);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -46,12 +50,21 @@ const LOOKS = [
   ["tuft", "#3b5ea8", "hat", "freckles"], // Aitor
 ];
 
+// Draw the face that never changes (hair and accessories) inside the node's
+// circle. Everything is measured in units of the radius r, with (0, 0) at
+// the centre, and p(dx, dy) turns that into canvas coordinates. The eyes and
+// mouth go in a separate group, `features`, that setMood redraws.
 function drawFace(group, id, x, y, r) {
   const [hair, hairColor, ...items] = LOOKS[nodeIndex(id) % LOOKS.length];
   const g = faceEl("g", { class: "face" }, group);
+  // point in radii from the centre -> "x,y" on screen (minus y is up)
   const p = (dx, dy) => `${x + dx * r},${y + dy * r}`;
+  // shared hair attributes plus the shape
   const hairAttrs = (attrs) => ({ class: "hair fill", style: `fill: ${hairColor}`, ...attrs });
+  // does this look include e.g. "hat"
   const has = (name) => items.includes(name);
+
+  // paths: M move, L line, Q curve (bent towards its first point), Z close
 
   // hair (behind the features)
   if (hair === "tuft") faceEl("path", { class: "hair", style: `stroke: ${hairColor}`, d: `M ${p(-0.25, -0.95)} L ${p(-0.15, -1.25)} M ${p(0, -1)} L ${p(0.05, -1.3)} M ${p(0.25, -0.95)} L ${p(0.3, -1.22)}` }, g);
@@ -108,32 +121,46 @@ function drawFace(group, id, x, y, r) {
 }
 
 // mood: happy | worried | zombie | dead | cured
+// Redraw only the eyes and mouth. Skips the work if the mood is unchanged,
+// since updateNode calls this for every node on every repaint.
 function setMood(face, mood) {
   if (face.mood === mood) return;
   face.mood = mood;
   const { features: g, x, y, r } = face;
+  // clear the old eyes and mouth
   g.innerHTML = "";
   g.setAttribute("class", `features ${mood}`);
+  // same as in drawFace
   const p = (dx, dy) => `${x + dx * r},${y + dy * r}`;
+  // one eye: dx is the side (-0.35 left, 0.35 right), rr its size in radii
   const eye = (dx, rr = 0.1) => faceEl("circle", { class: "ink", cx: x + dx * r, cy: y - 0.15 * r, r: rr * r }, g);
+  // a stroke (no fill) along the path d
   const line = (d, cls = "line") => faceEl("path", { class: cls, d }, g);
 
   if (mood === "dead") {
+    // X eyes: two crossing strokes per side
     for (const dx of [-0.35, 0.35]) {
       line(`M ${p(dx - 0.12, -0.27)} L ${p(dx + 0.12, -0.03)} M ${p(dx + 0.12, -0.27)} L ${p(dx - 0.12, -0.03)}`);
     }
+    // flat mouth
     line(`M ${p(-0.3, 0.38)} L ${p(0.3, 0.38)}`);
   } else if (mood === "zombie") {
+    // one big eye and one small one
     eye(-0.35, 0.14);
     eye(0.35, 0.07);
+    // angry eyebrows
     line(`M ${p(-0.5, -0.4)} L ${p(-0.2, -0.3)} M ${p(0.5, -0.38)} L ${p(0.2, -0.3)}`);
+    // zigzag mouth
     line(`M ${p(-0.4, 0.4)} L ${p(-0.25, 0.28)} L ${p(-0.1, 0.42)} L ${p(0.05, 0.28)} L ${p(0.2, 0.42)} L ${p(0.4, 0.3)}`);
   } else if (mood === "worried") {
     eye(-0.35);
     eye(0.35);
+    // raised eyebrows
     line(`M ${p(-0.5, -0.35)} L ${p(-0.2, -0.45)} M ${p(0.5, -0.35)} L ${p(0.2, -0.45)}`);
+    // small "o" mouth
     faceEl("ellipse", { class: "ink", cx: x, cy: y + 0.38 * r, rx: 0.1 * r, ry: 0.13 * r }, g);
   } else {
+    // happy (and cured): a smile curving down through (0, 0.55)
     eye(-0.35);
     eye(0.35);
     line(`M ${p(-0.35, 0.2)} Q ${p(0, 0.55)} ${p(0.35, 0.2)}`);
@@ -142,8 +169,10 @@ function setMood(face, mood) {
 
 // -- quips -----------------------------------------------------------------
 
+// a random item from a list
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
+// What people say, by situation. {who} is replaced with a name.
 const QUIPS = {
   // raised after a bad heartbeat -- which can just be bad luck on the
   // network, so the lines are suspicion, not facts
@@ -188,6 +217,7 @@ const QUIPS = {
     "Mmmh, neighbors."],
 };
 
+// A random line of the given kind, with {who} filled in.
 function quipText(kind, aboutId) {
   return pick(QUIPS[kind]).replace("{who}", aboutId ? nodeName(aboutId) : "");
 }

@@ -6,6 +6,22 @@
 // player sees it; the admin view adds the secretly infected nodes and the
 // details of a clicked node.
 
+// How to read this file, top to bottom:
+//   1. constants and the `state` object (everything the page remembers)
+//   2. layout: where each node goes on the map
+//   3. graph: drawing the SVG (links, nodes) and updating it
+//   4. inspector: the admin strip with one node's details
+//   5. header, tools and end screen
+//   6. bulletin: the news feed on the bottom left
+//   7. moving packets and speech bubbles (pure decoration)
+//   8. websocket: where the data comes in. Start here if you want to follow
+//      the flow: connect() -> onmessage -> state changes -> markDirty() ->
+//      one repaint every 250 ms
+//   9. controls: speed, trust slider, snipe/cure drag, bulletin resize
+//
+// The rule behind it all: the page only shows what it is told. Every number
+// comes from the aggregator, nothing here decides who is infected.
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 let W = 1000;                // canvas width: follows the map panel's shape (fitCanvas)
 const H = 640;
@@ -15,11 +31,17 @@ const BASE_TICK_MS = 5000;    // "1×" speed
 const MAX_ROWS = 600;         // rendered in the bulletin
 const STALE_S = 4;            // node_status older than this = node looks stuck
 
+// The whole memory of the page. Websocket messages write into it, the
+// render functions read from it. When a new game starts the aggregator
+// sends a fresh snapshot and most of this is replaced.
 const state = {
   topology: null,
   neighbors: {},     // id -> [ids]
   nodeStates: {},    // id -> {state, ts}
   status: {},        // id -> latest node_status event
+  // counters the aggregator works out from all the events: who infected
+  // whom, how many couriers died at each node (the X badge), how many alerts
+  // were raised about each node (the ! badge)
   debug: { infected_by: {}, death_points: {}, anomalies_about: {}, alerts_about: {}, run_outcomes: {} },
   gameStatus: {},
   positions: {},
@@ -36,6 +58,8 @@ const state = {
   lastTick: {},      // node -> last tick seen, to animate its heartbeats
 };
 
+// Shortcut for getElementById, and every element we touch, looked up once
+// at load so the rest of the code doesn't search the page again.
 const $ = (id) => document.getElementById(id);
 const els = {
   svg: $("graph-svg"), graph: $("graph"),
@@ -63,8 +87,11 @@ const els = {
 // from POST /events, which anyone who can reach the aggregator can call
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// "node-07" -> "07", for labels
 const short = (id) => esc(id ? String(id).replace("node-", "") : "?");
+// a small coloured label with a state name, e.g. OVERT
 const tag = (s) => `<span class="tag ${esc(s)}">${esc(s)}</span>`;
+// the real state of a node (what the admin sees)
 const nodeState = (id) => state.nodeStates[id]?.state || "HEALTHY";
 // What the current view may show: to a player a hidden infection looks
 // exactly like a healthy node (zombies, cured and dead are visible to all).
@@ -72,6 +99,7 @@ const shownState = (id) => {
   const s = nodeState(id);
   return !state.admin && s === "INCUBATING" ? "HEALTHY" : s;
 };
+// patient zero is a secret too, so only the admin view gets to know it
 const isPZ = (id) => state.admin && id === state.topology?.patient_zero;
 
 // -- layout (force-directed, computed once per topology) ------------------
@@ -87,6 +115,7 @@ function fitCanvas() {
   state.bulletinPad = b.width > 0 ? (b.right - r.left) * (W / r.width) + 20 : null;
 }
 
+// Returns { nodeId: {x, y} } in canvas units.
 function layout(topology) {
   const ids = topology.nodes.map((n) => n.id);
   const idx = Object.fromEntries(ids.map((id, i) => [id, i]));
@@ -128,6 +157,9 @@ function layout(topology) {
   return pos;
 }
 
+// A tiny random number generator that gives the same numbers for the same
+// seed (Math.random can't be seeded). Only the force layout uses it, so the
+// same network always gets the same picture.
 function seededRandom(seed) {
   let t = seed * 0x9e3779b9 + 0x6d2b79f5;
   return () => {
@@ -173,6 +205,7 @@ function forceLayout(n, edges, attempt) {
   return arr;
 }
 
+// Stretch the points so they fill the box exactly (keeps the shape).
 function fitToBox(pts, box) {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -215,6 +248,9 @@ function pushOffLinks(pts, edges, box) {
   return moved;
 }
 
+// True if segment a-b crosses segment c-d. `side` says on which side of a
+// line a point is; two segments cross when each one has the other's ends on
+// opposite sides.
 function linksCross(a, b, c, d) {
   const side = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
   return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
@@ -277,10 +313,14 @@ function spreadOut(points, box) {
 
 // -- graph ------------------------------------------------------------------
 
+// The SVG is split into layers (<g> groups) drawn in this order, so packets
+// go over links, nodes over packets, and speech bubbles over everything.
 const layers = {};
 const nodeEls = {};   // id -> {circle, sub, badges, title, face}
 const halfEls = {};   // "a|b" -> line from a towards the midpoint with b
 
+// Create an SVG element with its attributes and (optionally) attach it.
+// SVG elements need createElementNS, plain createElement won't draw them.
 function svgEl(name, attrs, parent) {
   const el = document.createElementNS(SVG_NS, name);
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
@@ -288,6 +328,9 @@ function svgEl(name, attrs, parent) {
   return el;
 }
 
+// Draw the whole map from scratch: called when a game loads, the window is
+// resized or the view changes. During play only updateNode() runs, which
+// changes classes and text on the elements made here.
 function renderGraph() {
   const svg = els.svg;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -304,6 +347,8 @@ function renderGraph() {
     const pa = state.positions[a], pb = state.positions[b];
     const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
     const long = linkLen(edge) > longLink ? " long" : "";
+    // every link is drawn as two halves, one per end, because each node has
+    // its own opinion of the link (its trust and whether it uses TCP or UDP)
     halfEls[`${a}|${b}`] = svgEl("line", { class: `half unknown${long}`, x1: pa.x, y1: pa.y, x2: mx, y2: my }, layers.edges);
     halfEls[`${b}|${a}`] = svgEl("line", { class: `half unknown${long}`, x1: pb.x, y1: pb.y, x2: mx, y2: my }, layers.edges);
   }
@@ -330,11 +375,15 @@ function renderGraph() {
   for (const node of state.topology.nodes) updateNode(node.id);
 }
 
+// Bring one node's drawing up to date: colour (via the CSS class), face,
+// the small text under the name, the X and ! badges, and its two halves of
+// each link. Called for every node on each repaint, so it must stay cheap.
 function updateNode(id) {
   const ne = nodeEls[id];
   if (!ne) return;
   const s = shownState(id);
   const st = state.status[id];
+  // no status for a few seconds = the container is probably stuck or stopped
   const stale = st && (Date.now() / 1000 - st.ts) > STALE_S;
   // keep the aim highlight through the regular redraws
   const aimed = aim && aim.target === id ? ` target${aim.action === "cure" ? " cure-target" : ""}` : "";
@@ -364,11 +413,13 @@ function updateNode(id) {
       if (!half) continue;
       half.classList.remove("unknown", "tcp", "udp");
       half.classList.add(s === "DEAD" ? "unknown" : tier);
+      // more trust = a more solid line
       half.style.strokeOpacity = 0.35 + 0.65 * (st.trust?.[nb] ?? 0);
     }
   }
 }
 
+// A ring that grows out of a node and fades (the CSS does the animation).
 function pulseNode(id) {
   const p = state.positions[id];
   if (!p) return;
@@ -376,6 +427,7 @@ function pulseNode(id) {
   setTimeout(() => c.remove(), 850);
 }
 
+// Draw a courier's route over the map for 5 seconds (red if it got lost).
 function highlightPath(path, failed) {
   const pts = path.map((id) => state.positions[id]).filter(Boolean);
   if (pts.length < 2) return;
@@ -384,6 +436,7 @@ function highlightPath(path, failed) {
   setTimeout(() => pl.remove(), 5000);
 }
 
+// Clicking the selected node again deselects it.
 function selectNode(id) {
   const prev = state.selected;
   state.selected = prev === id ? null : id;
@@ -398,6 +451,8 @@ function row(label, value) {
   return `<div class="row"><span>${label}</span><b>${value}</b></div>`;
 }
 
+// The admin strip under the map: everything known about the selected node.
+// Built as one HTML string; every value from the network goes through esc().
 function renderInspector() {
   const id = state.selected;
   if (!id) {
@@ -481,6 +536,8 @@ function renderInspector() {
   bindInspector();
 }
 
+// The neighbour names in the table are links that select that neighbour.
+// They have to be bound again each time, because innerHTML made new elements.
 function bindInspector() {
   els.inspector.querySelectorAll("[data-select]").forEach((a) =>
     a.addEventListener("click", (e) => { e.preventDefault(); selectNode(a.dataset.select); }));
@@ -494,6 +551,8 @@ async function doAction(action, id) {
 
 // -- header / status ------------------------------------------------------------
 
+// Everything that depends on the game as a whole (not one node): the cure
+// bar, the day counter, the tools, the pause sign, the end banner.
 function renderStatus() {
   const g = state.gameStatus || {};
   renderCure(g);
@@ -523,6 +582,8 @@ function renderStatus() {
   }
 }
 
+// Change a number and make it "bump" (a short CSS animation), but only if
+// it really changed, so the numbers don't flash on every repaint.
 function setStat(el, value) {
   const text = String(value);
   if (el.textContent === text) return;
@@ -532,6 +593,7 @@ function setStat(el, value) {
   el.classList.add("bump");
 }
 
+// The top strip: cure percentage with its fill bar, and the day.
 function renderStrip(g) {
   const pct = Math.round(Math.min(1, g.cure_progress || 0) * 100);
   setStat(els.strip.cure, `${pct}%`);
@@ -549,12 +611,16 @@ function popup(text, kind = "info") {
   setTimeout(() => div.remove(), 3200);
 }
 
+// Run fn only the first time `key` is seen in this game (state.shown is
+// emptied when a new game starts).
 function once(key, fn) {
   if (state.shown[key]) return;
   state.shown[key] = true;
   fn();
 }
 
+// Pop-ups for big moments, each shown once per game. The end screen waits
+// 1.5 s so the player sees the last move first.
 function checkMilestones(g) {
   if (!g.started) return;
   if ((g.cure_progress || 0) >= 1) once("cure", () => popup("CURE READY", "good"));
@@ -566,9 +632,13 @@ function checkMilestones(g) {
 
 // -- end screen: score, infection curve, and who was secretly infected -----
 
+// Order of the bands in the end curve, from the bottom up.
 const CURVE_ORDER = ["DEAD", "OVERT", "INCUBATING", "CURED", "HEALTHY"];
 const CURVE_COLOR = { HEALTHY: "#3fb950", INCUBATING: "#d29922", OVERT: "#f85149", CURED: "#58a6ff", DEAD: "#45505c" };
 
+// A stacked area chart: for each day, the number of nodes in each state,
+// stacked on top of each other. `below` keeps the top of the bands drawn so
+// far, and each band is a polygon from its top edge back along its bottom.
 function curveSvg(series, total) {
   const Wc = 600, Hc = 200;
   if (series.length < 2 || !total) return "<p class='muted'>Not enough data for a curve.</p>";
@@ -588,6 +658,8 @@ function curveSvg(series, total) {
     + `<div class="end-legend"><span>tick ${esc(t0)}</span><span style="margin-left:auto">tick ${esc(t1)}</span></div>`;
 }
 
+// When the game is over the aggregator gives a summary (the curve data and
+// who infected whom), and the end screen reveals the secret infections.
 async function showEndScreen() {
   let summary;
   try {
@@ -623,6 +695,7 @@ $("end-restart").addEventListener("click", async () => {
   await fetch("/control/restart", { method: "POST" });
 });
 
+// Pop-ups that come from single events instead of the game status.
 function eventPopup(ev) {
   if (ev.type === "state_change" && ev.to === "OVERT") {
     once("first_zombie", () => popup("FIRST ZOMBIE SIGHTED", "danger"));
@@ -632,6 +705,10 @@ function eventPopup(ev) {
   }
 }
 
+// The two tool buttons, SNIPE and CURE. Each button is also a progress bar
+// (--p is how full it is, --fill-ms how long the CSS takes to get there):
+// the cure button fills up with the research, and after a use both tools
+// refill while they reload.
 function renderCure(g) {
   const progress = Math.min(1, g.cure_progress || 0);
   const pct = Math.round(progress * 100);
@@ -667,8 +744,11 @@ function renderCure(g) {
 // News-style headlines for the few things a player could know
 // (what they did, what became visibly true, alerts and cure couriers).
 // null = not news; the event stays out of the feed.
+// "Julia (06)" in bold, for headlines
 const who = (id) => `<b>${esc(nodeName(id))}</b> (${short(id)})`;
 
+// Turn an event into a line of news, or null if the player shouldn't hear
+// about it. This is the filter that keeps secrets out of the bulletin.
 function headline(ev) {
   const n = who(ev.node);
   switch (ev.type) {
@@ -695,8 +775,11 @@ function headline(ev) {
   }
 }
 
+// an event shows in the bulletin only if it makes a headline
 const visible = (ev) => headline(ev) !== null;
 
+// One bulletin line. Clicking it shows the courier's path, if there is one,
+// and in the admin view selects the node it is about.
 function makeRow(ev) {
   const div = document.createElement("div");
   // the player's own shots and cures stand out from the news
@@ -714,6 +797,8 @@ function makeRow(ev) {
   return div;
 }
 
+// Redraw the whole bulletin from the stored events, newest first. Used after
+// a snapshot or a view change; during play pushEvent() adds one line at a time.
 function rebuildLog() {
   els.log.innerHTML = "";
   const frag = document.createDocumentFragment();
@@ -726,6 +811,10 @@ function rebuildLog() {
   els.log.appendChild(frag);
 }
 
+// Store a new event and, if it is news, put it at the top of the bulletin.
+// _first and _nth are notes we add ourselves (they don't come from the
+// network) so headline() knows if this is the first outbreak report or
+// the n-th alert about the same node.
 function pushEvent(ev) {
   if (ev.type === "outbreak_detected" && !state.researchStarted) {
     state.researchStarted = true;
@@ -746,6 +835,9 @@ function pushEvent(ev) {
 
 const MAX_PACKETS = 60;  // keeps a weak PC responsive at 8× speed
 const PACKET_MS = 650;
+// Packets on the screen right now: { el, a (from), b (to), start time }.
+// One requestAnimationFrame loop moves them all, and it stops by itself
+// when the list is empty.
 const packets = [];
 let packetLoop = null;
 
@@ -762,6 +854,8 @@ function spawnPacket(from, to, kind) {
   if (!packetLoop) packetLoop = requestAnimationFrame(stepPackets);
 }
 
+// One animation frame: move every packet along its link. The list is walked
+// backwards so finished packets can be removed without skipping any.
 function stepPackets(now) {
   for (let i = packets.length - 1; i >= 0; i--) {
     const p = packets[i];
@@ -790,8 +884,12 @@ function pingNeighbors(st) {
 const QUIP_GAP_MS = 1500;     // at most one new bubble this often
 const QUIP_NODE_MS = 15000;   // the same node doesn't chatter more than this
 const MAX_BUBBLES = 3;
+// when someone last spoke: "any" for the whole map, plus one entry per node
 const lastQuip = { any: 0 };
 
+// Show a speech bubble over a node for about 4 seconds. Normal quips are
+// rate-limited so the map doesn't turn into a wall of text; urgent ones (a
+// click, a shot, a zombie appearing) always show, pushing out the oldest.
 function say(id, text, { urgent = false } = {}) {
   const now = Date.now();
   if (!layers.bubbles || !state.positions[id] || nodeState(id) === "DEAD") return;
@@ -813,11 +911,14 @@ function say(id, text, { urgent = false } = {}) {
   setTimeout(() => g.remove(), 4200);
 }
 
+// Make the node's face look worried for 6 seconds.
 function worry(id) {
   state.worriedUntil[id] = Date.now() + 6000;
   updateNode(id);
 }
 
+// A random neighbour that can still talk (not dead, not a zombie), to react
+// to something that happened next to it.
 function aliveNeighbor(id) {
   const nbs = (state.neighbors[id] || []).filter((n) => !["DEAD", "OVERT"].includes(nodeState(n)));
   return nbs.length ? nbs[Math.floor(Math.random() * nbs.length)] : null;
@@ -878,6 +979,7 @@ function idleChatter() {
   setTimeout(idleChatter, 12000 + Math.random() * 18000);
 }
 
+// Decide which events draw something moving on the map.
 function animate(ev) {
   switch (ev.type) {
     case "cure_run_started":
@@ -900,11 +1002,14 @@ function animate(ev) {
 
 // -- websocket -------------------------------------------------------------------
 
+// Copy the aggregator's counters into state.debug (only the keys we know).
 function applyDebug(debug) {
   if (!debug) return;
   for (const k of Object.keys(state.debug)) if (debug[k]) state.debug[k] = debug[k];
 }
 
+// Many messages arrive each second (25 nodes report every day). Instead of
+// repainting on each one, ask for a repaint and do it once, 250 ms later.
 function markDirty() {
   if (state.dirty) return;
   state.dirty = true;
@@ -917,6 +1022,11 @@ function markDirty() {
   }, 250);
 }
 
+// The only way data comes in. The aggregator sends three kinds of message:
+//   snapshot: everything at once, on connect and on restart
+//   status:   one node's periodic report (state, trust, tick)
+//   event:    one thing that happened (an alert, a courier hop, a shot...)
+// If the connection drops, try again every 1.5 s.
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -934,6 +1044,7 @@ function connect() {
       state.topology = data.topology;
       state.neighbors = {};
       for (const { id } of data.topology.nodes) state.neighbors[id] = [];
+      // links are undirected, so add each one in both directions
       for (const [a, b] of data.topology.edges) { state.neighbors[a].push(b); state.neighbors[b].push(a); }
       state.nodeStates = data.node_states;
       state.gameStatus = data.game_status;
@@ -943,6 +1054,7 @@ function connect() {
       state.positions = layout(data.topology);
       const anyStatus = Object.values(state.status)[0];
       if (anyStatus) {
+        // the slider shows trust, the nodes store its opposite (see setThreshold)
         els.pvTrust.value = 1 - anyStatus.threshold;
         els.pvTrustValue.textContent = (1 - anyStatus.threshold).toFixed(2);
       }
@@ -950,6 +1062,7 @@ function connect() {
       state.alertCounts = {};
       state.researchStarted = false;
       for (const ev of data.recent_events) pushEvent(ev);
+      // a new game number means a restart: forget the pop-ups already shown
       if (state.gameStatus.game !== state.shownForGame) {
         state.shown = {};
         state.shownForGame = state.gameStatus.game;
@@ -988,6 +1101,8 @@ function connect() {
 
 // -- controls -----------------------------------------------------------------------
 
+// The pause button text, which speed button is lit, and the start screen.
+// A speed button is lit when 5000 / its multiplier matches the nodes' tick.
 function renderSpeed() {
   const g = state.gameStatus;
   const speed = g.speed;
@@ -1002,6 +1117,7 @@ function renderSpeed() {
     + (state.admin ? ` Patient zero: ${g.patient_zero || "?"}` : " One node is already secretly infected.");
 }
 
+// Send the new trust threshold; the aggregator passes it on to every node.
 async function setThreshold(value) {
   await fetch("/control/trust_threshold", {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -1018,6 +1134,7 @@ async function startGame() {
   await setSpeed({ paused: false });
 }
 
+// Change speed or pause/resume. update is { tick_ms } or { paused }.
 async function setSpeed(update) {
   const resp = await fetch("/control/speed", {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -1063,6 +1180,9 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => { if (state.topology) applyView(); }, 250);
 });
 
+// Switch between player and admin view (or re-fit after a resize): the
+// body gets an "admin" class that the CSS uses to show or hide parts, and
+// the map is redrawn because the admin view shows more.
 function applyView() {
   state.admin = els.optAdmin.checked;
   if (!state.admin && state.selected) state.selected = null;
@@ -1077,6 +1197,7 @@ function applyView() {
   rebuildLog();
 }
 
+// Typing #node-04 at the end of the address selects that node.
 window.addEventListener("hashchange", () => {
   const id = decodeURIComponent(location.hash.slice(1));
   if (state.neighbors[id] && state.selected !== id) selectNode(id);
@@ -1094,13 +1215,18 @@ els.pvTrust.addEventListener("change", () => setThreshold(1 - Number(els.pvTrust
 
 // -- drag-and-drop tools: drag SNIPE or CURE onto a node ------------------------
 
+// While a tool is being aimed: { action: "snipe"|"cure", target, tool }.
+// null when no tool is in hand.
 let aim = null;
 
+// Which live node is under the pointer, if any.
 function aimTarget(x, y) {
   const id = document.elementFromPoint(x, y)?.closest?.(".node-dot")?.dataset.id;
   return id && nodeState(id) !== "DEAD" ? id : null;
 }
 
+// Move the highlight ring (red for snipe, the cure colour for cure) to the
+// node now under the aim.
 function markTarget(id) {
   if (aim.target === id) return;
   if (aim.target) nodeEls[aim.target]?.circle.classList.remove("target", "cure-target");
@@ -1109,12 +1235,15 @@ function markTarget(id) {
   els.reticle.classList.toggle("locked", !!id);
 }
 
+// The crosshair follows the pointer.
 function onAimMove(e) {
   els.reticle.style.left = `${e.clientX}px`;
   els.reticle.style.top = `${e.clientY}px`;
   markTarget(aimTarget(e.clientX, e.clientY));
 }
 
+// Put the tool down. If fire is true and a node is under the aim, send the
+// snipe or cure for it.
 function stopAim(fire) {
   if (!aim) return;
   const { action, target } = aim;
@@ -1131,6 +1260,8 @@ function stopAim(fire) {
   }
 }
 
+// Pressing on a tool picks it up: the crosshair appears and follows the
+// pointer until it is released.
 function startAim(e) {
   const tool = e.currentTarget;
   if (e.button !== 0 || tool.disabled) return;
@@ -1161,6 +1292,9 @@ function onAimRelease(e) {
   }
 }
 
+// With the tool armed (after a plain click on it), the next click either
+// fires on a node or cancels. It is caught in the capture phase (the `true`
+// in addEventListener) so the click doesn't also reach what is under it.
 function onArmedClick(e) {
   e.preventDefault();
   e.stopPropagation();
@@ -1179,6 +1313,8 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape") stopAim(fals
 
 // -- bulletin: drag the red pin up or down to resize it -------------------------
 
+// The height is a CSS variable, and it is saved in localStorage so the page
+// remembers it after a reload.
 const BULLETIN_MIN = 70;
 function setBulletinHeight(h) {
   const clamped = Math.max(BULLETIN_MIN, Math.min(window.innerHeight * 0.75, h));
@@ -1195,6 +1331,7 @@ els.pin.addEventListener("pointerdown", (e) => {
   const startY = e.clientY;
   const startH = els.logPanel.getBoundingClientRect().height;
   let height = startH;
+  // dragging up makes it taller: the pin is on the top edge
   const move = (ev) => { height = setBulletinHeight(startH + (startY - ev.clientY)); };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", () => {
