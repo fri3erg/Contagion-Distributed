@@ -16,7 +16,7 @@ TOPOLOGY = {
 
 
 def make_agg():
-    return Aggregator(dict(TOPOLOGY), cure_runs_for_100=30, snipe_budget=6, cure_budget=6)
+    return Aggregator(dict(TOPOLOGY), cure_runs_for_100=30)
 
 
 def status(agg, node, tick, state="HEALTHY", epoch=None):
@@ -67,27 +67,11 @@ def test_runs_lost_in_a_dead_node_are_not_evidence_against_it():
     assert agg.death_point_counts == {"node-01": 1}
 
 
-def test_negative_budget_means_unlimited_actions():
-    agg = Aggregator(dict(TOPOLOGY), cure_runs_for_100=30, snipe_budget=-1, cure_budget=-1)
-    for _ in range(50):
-        assert agg.has_budget("snipe")
-        agg.spend("snipe")
-    assert agg.game_status()["snipe_remaining"] is None
-
-
-def test_limited_budget_runs_out():
-    agg = make_agg()  # 6 snipes
-    for _ in range(6):
-        agg.spend("snipe")
-    assert not agg.has_budget("snipe")
-    assert agg.has_budget("cure")
-
-
 def test_actions_recharge_for_a_couple_of_days():
     agg = make_agg()
     feed(agg, [status(agg, n, 10) for n in ("node-00", "node-01", "node-02")])
     assert agg.cooldown_left("cure") == 0
-    agg.spend("cure")
+    agg.start_reload("cure")
     assert agg.cooldown_left("cure") == agg.cooldown["cure"] == 2
     feed(agg, [status(agg, n, 11) for n in ("node-00", "node-01", "node-02")])
     assert agg.cooldown_left("cure") == 1
@@ -97,7 +81,7 @@ def test_actions_recharge_for_a_couple_of_days():
 
 def test_snipe_and_cure_recharge_separately():
     agg = make_agg()
-    agg.spend("snipe")
+    agg.start_reload("snipe")
     assert agg.cooldown_left("snipe") == 2
     assert agg.cooldown_left("cure") == 0
 

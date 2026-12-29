@@ -53,8 +53,6 @@ TUNABLES = {
 }
 
 CURE_RUNS_FOR_100 = int(TUNABLES["CURE_RUNS_FOR_100"])
-SNIPE_BUDGET = "-1"  # -1 = unlimited
-CURE_BUDGET = "-1"
 SNIPE_COOLDOWN_TICKS = "2"  # days before the next shot
 CURE_COOLDOWN_TICKS = "2"  # days before the cure can be used again
 MAX_TICKS = "365"  # game length cap in ticks ("days"), spec sec. 8 tick budget
@@ -104,8 +102,6 @@ def render_compose(topology: dict) -> str:
     lines.append('      - "8000:8000"')
     lines.append("    environment:")
     lines.append(f'      CURE_RUNS_FOR_100: "{CURE_RUNS_FOR_100}"')
-    lines.append(f'      SNIPE_BUDGET: "{SNIPE_BUDGET}"')
-    lines.append(f'      CURE_BUDGET: "{CURE_BUDGET}"')
     lines.append(f'      TICK_MS: "{TUNABLES["TICK_MS"]}"')
     lines.append(f'      MAX_TICKS: "{MAX_TICKS}"')
     lines.append(f'      SNIPE_COOLDOWN_TICKS: "{SNIPE_COOLDOWN_TICKS}"')

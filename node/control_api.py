@@ -7,9 +7,9 @@ dashboard) calls these directly per node, the same way a real control
 plane issues imperative commands to individual workers without being
 part of their data path.
 
-Player-facing policy (snipe/cure budgets and cooldowns) is *not*
+Player-facing policy (the reload time between snipes and cures) is *not*
 enforced here: this endpoint applies whatever it's told, unconditionally.
-The budget lives one layer up, in the aggregator's proxy, which is the
+It lives one layer up, in the aggregator's proxy, which is the
 natural place for session/UI policy that isn't part of any node's own
 game logic.
 """

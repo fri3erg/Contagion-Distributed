@@ -50,8 +50,6 @@ services:
       - "8000:8000"
     environment:
       CURE_RUNS_FOR_100: "12"
-      SNIPE_BUDGET: "-1"
-      CURE_BUDGET: "-1"
       TICK_MS: "5000"
       MAX_TICKS: "365"
       SNIPE_COOLDOWN_TICKS: "2"

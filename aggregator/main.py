@@ -10,10 +10,9 @@ state, it only observes and relays:
 2. Control-plane proxy: the dashboard cannot reach 30 separate node
    containers directly from a browser, so this exposes one HTTP surface
    that forwards snipe/cure/set_trust_threshold calls to the right node
-   over the Docker-internal network. It also enforces the player's
-   action *budget* (limited snipe/cure uses) -- that is meta/session
-   policy, not node game state, so it belongs here rather than on any
-   node.
+   over the Docker-internal network. It also enforces the reload time
+   between the player's snipes and cures -- that is meta/session policy,
+   not node game state, so it belongs here rather than on any node.
 3. Serves the static dashboard (single-page app) so `docker compose up`
    only needs one extra exposed port.
 """
@@ -40,12 +39,10 @@ STATES = ("HEALTHY", "INCUBATING", "OVERT", "CURED", "DEAD")
 
 
 class Aggregator:
-    def __init__(self, topology: dict, cure_runs_for_100: int, snipe_budget: int, cure_budget: int):
+    def __init__(self, topology: dict, cure_runs_for_100: int):
         self.topology = topology
         self.nodes_by_id = {n["id"]: n for n in topology["nodes"]}
         self.cure_runs_for_100 = cure_runs_for_100
-        self.snipe_budget = snipe_budget
-        self.cure_budget = cure_budget
 
         # Session state of the playthrough (control plane, not game logic):
         # which game we're on, and the speed the player asked for. Nodes
@@ -94,9 +91,6 @@ class Aggregator:
         # infection curve for the end screen: state counts per median tick
         self.series: list[dict] = []
 
-        # a negative budget means unlimited (shown as None)
-        self.snipe_remaining = None if self.snipe_budget < 0 else self.snipe_budget
-        self.cure_remaining = None if self.cure_budget < 0 else self.cure_budget
         self.ready_at = {"snipe": 0, "cure": 0}
 
     async def new_game(self) -> None:
@@ -116,14 +110,8 @@ class Aggregator:
         await self.send_to_all("reset", lambda nid: self._reset_body(nid))
         await self._broadcast(self.snapshot())
 
-    def has_budget(self, action: str) -> bool:
-        remaining = getattr(self, f"{action}_remaining")
-        return remaining is None or remaining > 0
-
-    def spend(self, action: str) -> None:
-        remaining = getattr(self, f"{action}_remaining")
-        if remaining is not None:
-            setattr(self, f"{action}_remaining", remaining - 1)
+    def start_reload(self, action: str) -> None:
+        """The tool was just used: it can't be used again for a couple of days."""
         self.ready_at[action] = self.median_tick() + self.cooldown[action]
 
     def cooldown_left(self, action: str) -> int:
@@ -208,7 +196,7 @@ class Aggregator:
         # won only when no infection is left anywhere, hidden ones included
         stable = self.started and overt == 0 and incubating == 0
         # spec's tick budget: ends stalemates (e.g. a healthy node cut off
-        # from the remaining zombies by dead nodes, with no snipes left)
+        # from the remaining zombies by dead nodes)
         time_up = self.started and median_tick >= self.max_ticks
         return {
             "alive": alive,
@@ -232,8 +220,6 @@ class Aggregator:
             "max_ticks": self.max_ticks,
             "over": self.over,
             "cure_progress": self.cure_progress(),
-            "snipe_remaining": self.snipe_remaining,
-            "cure_remaining": self.cure_remaining,
             "cooldown": self.cooldown,
             "cooldown_left": {a: self.cooldown_left(a) for a in self.cooldown},
         }
@@ -450,11 +436,9 @@ async def control_snipe(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "game over" if agg.over else "game not started"}, status=409)
     if agg.cooldown_left("snipe") > 0:
         return web.json_response({"ok": False, "error": "reloading"}, status=429)
-    if not agg.has_budget("snipe"):
-        return web.json_response({"ok": False, "error": "snipe budget exhausted"}, status=429)
     resp = await _forward_control(request, "snipe")
     if resp.status == 200:
-        agg.spend("snipe")
+        agg.start_reload("snipe")
     return resp
 
 
@@ -467,11 +451,9 @@ async def control_cure(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "cure not ready"}, status=409)
     if agg.cooldown_left("cure") > 0:
         return web.json_response({"ok": False, "error": "cure recharging"}, status=429)
-    if not agg.has_budget("cure"):
-        return web.json_response({"ok": False, "error": "cure budget exhausted"}, status=429)
     resp = await _forward_control(request, "cure")
     if resp.status == 200:
-        agg.spend("cure")
+        agg.start_reload("cure")
     return resp
 
 
@@ -521,10 +503,11 @@ async def control_restart(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "epoch": agg.epoch, "patient_zero": agg.patient_zero})
 
 
-def build_app(topology: dict, dashboard_dir: str, cure_runs_for_100: int,
-              snipe_budget: int, cure_budget: int) -> web.Application:
+# Put the web server together: the game state, the routes above and the
+# dashboard files.
+def build_app(topology: dict, dashboard_dir: str, cure_runs_for_100: int) -> web.Application:
     app = web.Application()
-    app["agg"] = Aggregator(topology, cure_runs_for_100, snipe_budget, cure_budget)
+    app["agg"] = Aggregator(topology, cure_runs_for_100)
 
     async def _always_revalidate(_request: web.Request, response: web.StreamResponse) -> None:
         # Browsers must check for a newer page, script or stylesheet on every
@@ -556,15 +539,12 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     parser.add_argument("--cure-runs-for-100", type=int,
                          default=int(os.environ.get("CURE_RUNS_FOR_100", 12)))
-    parser.add_argument("--snipe-budget", type=int, default=int(os.environ.get("SNIPE_BUDGET", -1)))
-    parser.add_argument("--cure-budget", type=int, default=int(os.environ.get("CURE_BUDGET", -1)))
     args = parser.parse_args()
 
     with open(args.topology, "r", encoding="utf-8") as f:
         topology = json.load(f)
 
-    app = build_app(topology, args.dashboard_dir, args.cure_runs_for_100,
-                     args.snipe_budget, args.cure_budget)
+    app = build_app(topology, args.dashboard_dir, args.cure_runs_for_100)
     logger.info("aggregator listening on 0.0.0.0:%s (%d nodes)", args.port, len(topology["nodes"]))
     web.run_app(app, host="0.0.0.0", port=args.port)
 
