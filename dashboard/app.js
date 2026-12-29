@@ -225,14 +225,6 @@ function updateNode(id) {
   }
 }
 
-// A ring that grows out of a node and fades (the CSS does the animation).
-function pulseNode(id) {
-  const p = state.positions[id];
-  if (!p) return;
-  const c = svgEl("circle", { class: "pulse", cx: p.x, cy: p.y, r: R }, layers.fx);
-  setTimeout(() => c.remove(), 850);
-}
-
 // Draw a courier's route over the map for 5 seconds (red if it got lost).
 function highlightPath(path, failed) {
   const pts = path.map((id) => state.positions[id]).filter(Boolean);
@@ -794,7 +786,6 @@ function animate(ev) {
       break;
     case "cure_run_result":
       if (ev.success) highlightPath(ev.path || [], false);
-      else if (ev.died_at) pulseNode(ev.died_at);
       break;
     case "alert_raised":
       for (const nb of state.neighbors[ev.node] || []) spawnPacket(ev.node, nb, "alert");
@@ -1060,10 +1051,7 @@ function stopAim(fire) {
   window.removeEventListener("pointermove", onAimMove);
   window.removeEventListener("pointerup", onAimRelease);
   window.removeEventListener("pointerdown", onArmedClick, true);
-  if (fire && target) {
-    pulseNode(target);
-    doAction(action, target);
-  }
+  if (fire && target) doAction(action, target);
 }
 
 // Pressing on a tool picks it up: the crosshair appears and follows the

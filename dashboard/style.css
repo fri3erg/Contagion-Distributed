@@ -129,8 +129,6 @@ svg#graph-svg { width: 100%; height: 100%; display: block; }
 .node-dot.DEAD { fill: var(--dead); }
 .node-dot.selected { stroke: #ffffff; stroke-width: 4; }
 .node-dot.stale { stroke: #ff00d4; stroke-dasharray: 3 2; }
-.pulse { fill: none; stroke: var(--overt); stroke-width: 3; animation: pulse 0.8s ease-out forwards; pointer-events: none; }
-@keyframes pulse { from { opacity: 1; r: 22; } to { opacity: 0; r: 40; } }
 
 .node-name { fill: #f4f2e6; paint-order: stroke; stroke: #0e1609; stroke-width: 3px; font-family: var(--mono); font-size: 12px; font-weight: 600; text-anchor: middle; pointer-events: none; }
 .node-sub { fill: #cfd8b8; paint-order: stroke; stroke: #0e1609; stroke-width: 3px; font-size: 10px; text-anchor: middle; pointer-events: none; }
