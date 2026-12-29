@@ -32,3 +32,6 @@ report/
 # Local scratch / demo recordings (large binaries shouldn't live in git)
 *.mp4
 *.mov
+
+# Working spec, kept locally
+docs/SPEC.md

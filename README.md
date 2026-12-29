@@ -9,14 +9,12 @@ infection, the cure relay and the alerts all spread node to node. There
 is no central game server: a small aggregator only collects events for
 the dashboard and forwards the player's commands.
 
-The full project description is in [docs/SPEC.md](docs/SPEC.md).
-
 ## Running it
 
 You need Docker with Docker Compose (Docker Desktop works).
 
 ```
-git clone <repo-url>
+git clone https://github.com/fri3erg/Contagion-Distributed.git
 cd Contagion-Distributed
 docker compose up --build
 ```
@@ -81,7 +79,7 @@ python -m pytest tests
 node/        the node process (one per container)
 aggregator/  event collector, command proxy, serves the dashboard
 dashboard/   the web page
-topology/    topology and docker-compose generator
+topology/    the map and the docker-compose generator
+scripts/     play.sh (fresh build and start) and regenerate_topology.sh
 tests/       unit tests
-docs/        project spec
 ```
